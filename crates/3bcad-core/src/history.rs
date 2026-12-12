@@ -117,7 +117,9 @@ impl History {
             FeatureKind::Rib { sketch, .. }
             | FeatureKind::Helix(HelixDef { sketch, .. })
             | FeatureKind::SketchPattern { sketch, .. }
-            | FeatureKind::Wrap { sketch, .. } => vec![*sketch],
+            | FeatureKind::Wrap { sketch, .. }
+            | FeatureKind::SheetBase { sketch, .. }
+            | FeatureKind::SketchedBend { sketch, .. } => vec![*sketch],
             FeatureKind::Sweep(w) => match (&w.profile, w.path) {
                 (SweepProfile::Sketch(p), CurveRef::Sketch(c)) => vec![*p, c],
                 (SweepProfile::Sketch(p), _) => vec![*p],
