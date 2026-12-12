@@ -10,7 +10,7 @@ pub mod step;
 pub mod stl;
 pub mod threemf;
 
-pub use dxf::{read_dxf, write_dxf};
+pub use dxf::{read_dxf, write_dxf, write_flat_dxf};
 pub use mesh::read_mesh;
 pub use slicer::Slicer;
 pub use step::{read_step, write_step, write_step_assembly, StepImport};
