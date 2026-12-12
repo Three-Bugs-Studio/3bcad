@@ -687,6 +687,34 @@ pub enum FeatureKind {
         faces: Vec<FaceRef>,
         clearance: f64,
     },
+    /// Sheet metal: a closed profile as thick as the sheet, with the sheet's bend settings. A later
+    /// one is a tab, which must share a whole edge with the sheet.
+    SheetBase {
+        sketch: FeatureId,
+        thickness: f64,
+        /// Inside radius of every bend.
+        radius: f64,
+        /// Where the neutral surface lies, as a fraction of the thickness from the inside.
+        k_factor: f64,
+        reverse: bool,
+    },
+    /// A bend and a wall along the whole of a straight sheet edge, turning towards the sheet face
+    /// the edge belongs to.
+    EdgeFlange {
+        edge: EdgeRef,
+        /// Radians.
+        angle: f64,
+        length: f64,
+    },
+    /// Bends the sheet along the line of a sketch on `face`, towards that face.
+    SketchedBend {
+        face: FaceRef,
+        sketch: FeatureId,
+        /// Radians.
+        angle: f64,
+        /// Move the other side of the line.
+        flip: bool,
+    },
     /// Solids read from a STEP file.
     Imported {
         file: String,
@@ -776,6 +804,9 @@ impl FeatureKind {
             FeatureKind::Dome { .. } => "Dome",
             FeatureKind::Wrap { .. } => "Wrap",
             FeatureKind::Fit { .. } => "Fit",
+            FeatureKind::SheetBase { .. } => "Base-Flange",
+            FeatureKind::EdgeFlange { .. } => "Edge-Flange",
+            FeatureKind::SketchedBend { .. } => "Sketched Bend",
             FeatureKind::Imported { .. } => "Imported",
             FeatureKind::ImportedMesh { .. } => "Imported Mesh",
         }
@@ -964,6 +995,12 @@ impl FeatureKind {
             }
             FeatureKind::Dome { face: f, .. } => face(f, &mut out),
             FeatureKind::Wrap { sketch, face: f, .. } => {
+                out.push(*sketch);
+                face(f, &mut out);
+            }
+            FeatureKind::SheetBase { sketch, .. } => out.push(*sketch),
+            FeatureKind::EdgeFlange { edge: e, .. } => edge(e, &mut out),
+            FeatureKind::SketchedBend { face: f, sketch, .. } => {
                 out.push(*sketch);
                 face(f, &mut out);
             }
