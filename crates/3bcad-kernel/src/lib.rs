@@ -14,6 +14,7 @@ pub mod offset;
 pub mod operations;
 pub mod print;
 pub mod round;
+pub mod sheet;
 pub mod skin;
 pub mod solid;
 pub mod sweep;
