@@ -542,6 +542,46 @@ pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId,
                 "A round face gets a spherical cap; other faces a smooth elliptical one.",
             ));
         }
+        FeatureKind::SheetBase {
+            sketch,
+            thickness,
+            radius,
+            k_factor,
+            reverse,
+        } => {
+            sketch_combo(ed, ui, "sheet_sketch", h, me, sketch);
+            ed.length(ui, "Thickness", thickness, 0.01);
+            ed.length(ui, "Bend radius", radius, 0.01);
+            ui.horizontal(|ui| {
+                ui.label(tr("K-factor"));
+                ed.track(ui.add(number(k_factor).speed(0.01).range(0.0..=1.0)));
+            });
+            ed.check(ui, reverse, "Reverse");
+            ui.weak(tr(
+                "The first Base Flange sets the bend radius and K-factor of the whole sheet.",
+            ));
+        }
+        FeatureKind::EdgeFlange { edge, angle, length } => {
+            ui.horizontal(|ui| {
+                ui.label(tr("Edge"));
+                if ed.button(ui, "Use selection", !p.edges.is_empty()) {
+                    *edge = p.edges[0].clone();
+                }
+            });
+            ed.angle(ui, "Angle", angle, 1.0..=179.0);
+            ed.length(ui, "Length", length, 0.01);
+        }
+        FeatureKind::SketchedBend {
+            face,
+            sketch,
+            angle,
+            flip,
+        } => {
+            sketch_combo(ed, ui, "bend_sketch", h, me, sketch);
+            face_line(ed, ui, "Flat face", face, p);
+            ed.angle(ui, "Angle", angle, 1.0..=179.0);
+            ed.check(ui, flip, "Move the other side");
+        }
         FeatureKind::Wrap {
             sketch,
             face,
@@ -787,8 +827,82 @@ fn helix(app: &mut App) {
     );
 }
 
+/// The sheet metal commands.
+fn sheet_metal(app: &mut App, ui: &mut egui::Ui) {
+    stack(ui, |ui| {
+        if small(
+            ui,
+            "extrude",
+            "Base Flange",
+            "Select a sketch: a sheet 1 mm thick (a later one is a tab along a whole edge)",
+        ) {
+            match picked(app, FeatureKind::is_sketch).first().copied() {
+                Some(sketch) => create(
+                    app,
+                    FeatureKind::SheetBase {
+                        sketch,
+                        thickness: 1.0,
+                        radius: 1.0,
+                        k_factor: 0.44,
+                        reverse: false,
+                    },
+                ),
+                None => app.status = tr("Base Flange: select a sketch first").into(),
+            }
+        }
+        if small(
+            ui,
+            "rib",
+            "Edge Flange",
+            "Select a straight sheet edge: the flange turns towards the face the edge is picked on",
+        ) {
+            match app.selected_edges(false).into_iter().next() {
+                Some(edge) => create(
+                    app,
+                    FeatureKind::EdgeFlange {
+                        edge,
+                        angle: std::f64::consts::FRAC_PI_2,
+                        length: 10.0,
+                    },
+                ),
+                None => app.status = tr("Edge Flange: select a sheet edge first").into(),
+            }
+        }
+        if small(
+            ui,
+            "wrap",
+            "Sketched Bend",
+            "Select a sketch with one line, then Ctrl+click the sheet face it is drawn on",
+        ) {
+            let sketch = picked(app, FeatureKind::is_sketch).first().copied();
+            let face = first_face(app, |f| f.plane.is_some());
+            match (sketch, face) {
+                (Some(sketch), Some(face)) => create(
+                    app,
+                    FeatureKind::SketchedBend {
+                        face,
+                        sketch,
+                        angle: std::f64::consts::FRAC_PI_2,
+                        flip: false,
+                    },
+                ),
+                _ => app.status = tr("Sketched Bend: select a sketch, then Ctrl+click its face").into(),
+            }
+        }
+    });
+    if small(
+        ui,
+        "export",
+        "Flat Pattern DXF",
+        "Unfold the sheet and save it for cutting",
+    ) {
+        app.export_flat_dxf();
+    }
+}
+
 /// The fillet variants, thread, dome and wrap.
 pub(crate) fn shaping(app: &mut App, ui: &mut egui::Ui) {
+    sheet_metal(app, ui);
     stack(ui, |ui| {
         if small(
             ui,
