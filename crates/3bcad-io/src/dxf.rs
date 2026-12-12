@@ -5,6 +5,7 @@ use std::fmt::{Display, Write as _};
 use std::io;
 use std::path::Path;
 
+use threebcad_kernel::sheet::Flat;
 use threebcad_sketch::geom::{self, P2};
 use threebcad_sketch::{Geometry, PointId, Sketch};
 
@@ -293,6 +294,32 @@ pub fn write_dxf(path: &Path, sketch: &Sketch) -> io::Result<()> {
             }
             Geometry::Spline { .. } => polyline(&mut s, &sketch.polyline(e), false),
         }
+    }
+    finish(path, s)
+}
+
+/// A sheet metal flat pattern as an R12 DXF in millimetres: cuts on layer 0, bend centre lines on
+/// layer BEND.
+pub fn write_flat_dxf(path: &Path, flat: &Flat) -> io::Result<()> {
+    let mut s = header();
+    for (layer, lines) in [
+        ("0", flat.cuts.clone()),
+        ("BEND", flat.bends.iter().map(|b| b.to_vec()).collect()),
+    ] {
+        for l in lines {
+            for w in l.windows(2) {
+                put(&mut s, 0, "LINE");
+                put(&mut s, 8, layer);
+                xy(&mut s, 10, w[0]);
+                xy(&mut s, 11, w[1]);
+            }
+        }
+    }
+    for &(c, r) in &flat.circles {
+        put(&mut s, 0, "CIRCLE");
+        put(&mut s, 8, 0);
+        xy(&mut s, 10, c);
+        put(&mut s, 40, r);
     }
     finish(path, s)
 }
