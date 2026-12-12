@@ -1224,6 +1224,9 @@ pub fn of_feature(kind: &FeatureKind) -> &'static str {
         FeatureKind::Dome { .. } => "dome",
         FeatureKind::Wrap { .. } => "wrap",
         FeatureKind::Fit { .. } => "fit",
+        FeatureKind::SheetBase { .. } => "extrude",
+        FeatureKind::EdgeFlange { .. } => "rib",
+        FeatureKind::SketchedBend { .. } => "wrap",
         FeatureKind::Imported { .. } => "import",
         FeatureKind::ImportedMesh { .. } => "mesh",
     }
