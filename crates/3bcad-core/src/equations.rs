@@ -531,6 +531,17 @@ impl FeatureKind {
             FeatureKind::Dome { height, .. } => put!(1, "Height", Length, Some(height)),
             FeatureKind::Wrap { depth, .. } => put!(1, "Depth", Length, Some(depth)),
             FeatureKind::Fit { clearance, .. } => put!(1, "Clearance", Length, Some(clearance)),
+            FeatureKind::SheetBase {
+                thickness,
+                radius,
+                k_factor,
+                ..
+            } => {
+                put!(1, "Thickness", Length, Some(thickness));
+                put!(2, "Bend radius", Length, Some(radius));
+                put!(3, "K-factor", Number, Some(k_factor));
+            }
+            FeatureKind::EdgeFlange { length, .. } => put!(1, "Length", Length, Some(length)),
             FeatureKind::Split { pins: Some(p), .. } => {
                 put!(1, "Pin diameter", Length, Some(&mut p.diameter));
                 put!(2, "Pin length", Length, Some(&mut p.length));
