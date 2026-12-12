@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, ensure, Result};
@@ -87,6 +87,8 @@ pub struct Rebuild {
     pub helices: HashMap<FeatureId, threebcad_kernel::sweep::Helix>,
     /// Polylines to draw for curve features.
     pub curves: HashMap<FeatureId, Vec<P3>>,
+    /// Sheet metal settings of the first Base Flange: thickness, inside bend radius, K-factor.
+    pub sheet: Option<(f64, f64, f64)>,
     /// Imported reference meshes (not solids).
     pub meshes: Vec<(FeatureId, Arc<threebcad_kernel::mesher::PrintMesh>)>,
     /// Features evaluated in this rebuild (the rest came from the cache).
@@ -806,6 +808,20 @@ impl Eval {
                 Ok(())
             }
             FeatureKind::Extrude(e) => self.extrude(h, &e),
+            FeatureKind::SheetBase {
+                sketch,
+                thickness,
+                radius,
+                k_factor,
+                reverse,
+            } => self.sheet_base(h, sketch, (thickness, radius, k_factor), reverse),
+            FeatureKind::EdgeFlange { edge, angle, length } => self.edge_flange(&edge, angle, length),
+            FeatureKind::SketchedBend {
+                face,
+                sketch,
+                angle,
+                flip,
+            } => self.sketched_bend(h, &face, sketch, angle, flip),
             FeatureKind::Revolve(r) => self.revolve(h, &r),
             FeatureKind::Fillet {
                 edges,
@@ -1213,6 +1229,200 @@ impl Eval {
         ensure!(!edges.is_empty(), "Select edges");
         let picked: Vec<(usize, usize)> = edges.iter().map(|e| self.resolve_edge(e)).collect::<Result<_>>()?;
         self.edge_feature_at(picked, t, flip, propagate)
+    }
+
+    fn sheet_base(&mut self, h: &History, sketch: FeatureId, set: (f64, f64, f64), reverse: bool) -> Result<()> {
+        let (t, radius, k) = set;
+        ensure!(t > 1e-3, "the sheet needs a thickness");
+        ensure!(radius > 1e-3, "the bend radius must be positive");
+        ensure!((0.0..=1.0).contains(&k), "the K-factor is between 0 and 1");
+        let (sk, plane) = self.sketch(h, sketch)?;
+        let regions = regions_of(sk)?;
+        ensure!(!regions.is_empty(), "Sketch has no closed profile");
+        let (z0, z1) = if reverse { (-t, 0.0) } else { (0.0, t) };
+        let tool = Tool::Prism {
+            regions,
+            plane,
+            z0,
+            z1,
+            draft: None,
+        };
+        // A tab is as thick as the sheet and shares one of its side faces.
+        if let (Some(_), false) = (self.s.sheet, self.s.bodies.is_empty()) {
+            return self.join(0, tool);
+        }
+        self.apply(
+            Step {
+                feature: self.id,
+                instance: 0,
+                op: OpKind::Add,
+                tool,
+            },
+            true,
+        )?;
+        self.s.sheet = Some(set);
+        Ok(())
+    }
+
+    /// Glues the solid of `tool` to body `b` on the face they share.
+    fn join(&mut self, b: usize, tool: Tool) -> Result<()> {
+        let pieces = self.tool_bodies(&tool, 0)?;
+        ensure!(pieces.len() == 1, "the profile must be one closed region");
+        let (solid, ttopo, ttags) = pieces.into_iter().next().expect("checked above");
+        let old = &self.s.bodies[b];
+        let glued = threebcad_kernel::sheet::glue(&old.solid, &solid)?;
+        let src: [(&Topology, &[FaceTag]); 2] = [(&old.topo, &old.tags), (&ttopo, &ttags)];
+        let body = self.make_body(glued, &src, old.csg.clone());
+        self.s.bodies[b] = body;
+        Ok(())
+    }
+
+    /// A prism along `z0..z1` of `region`, in a bend's frame (see `threebcad_kernel::sheet`).
+    fn bend_tool(region: ProfileRegion, plane: Plane, z0: f64, z1: f64) -> Tool {
+        Tool::Prism {
+            regions: vec![region],
+            plane,
+            z0,
+            z1,
+            draft: None,
+        }
+    }
+
+    fn edge_flange(&mut self, edge: &crate::naming::EdgeRef, angle: f64, length: f64) -> Result<()> {
+        let (t, radius, _) = self.s.sheet.ok_or_else(|| anyhow!("add a Base Flange first"))?;
+        ensure!(
+            angle > 1e-3 && angle < PI - 1e-3,
+            "the flange angle is between 0 and 180 degrees"
+        );
+        ensure!(length > 1e-3, "the flange needs a length");
+        let (b, e) = self.resolve_edge(edge)?;
+        let topo = &self.s.bodies[b].topo;
+        let edge = &topo.edges[e];
+        let EdgeCurve::Line { a, b: end } = edge.curve else {
+            bail!("pick a straight edge of the sheet");
+        };
+        let normal = |f: usize| topo.faces[f].plane.map(|p| p.normal());
+        // Of the edge's two faces, the side face is the one only as tall as the sheet is thick.
+        let is_side = |side: usize, sheet: usize| {
+            normal(sheet).is_some_and(|n| {
+                topo.faces[side]
+                    .tris
+                    .iter()
+                    .flatten()
+                    .all(|&p| (-t - 1e-3..=1e-3).contains(&dot(sub(p, a), n)))
+            })
+        };
+        ensure!(edge.sides.len() == 2, "pick a straight edge of the sheet");
+        let (f0, f1) = (edge.sides[0].face, edge.sides[1].face);
+        let (side, sheet) = match (is_side(f0, f1), is_side(f1, f0)) {
+            (true, false) => (f0, f1),
+            (false, true) => (f1, f0),
+            (true, true) if topo.faces[f0].area < topo.faces[f1].area => (f0, f1),
+            (true, true) => (f1, f0),
+            _ => bail!("pick an edge where a sheet face meets the side of the sheet"),
+        };
+        let (Some(x), Some(y)) = (normal(side), normal(sheet)) else {
+            bail!("pick a straight edge of the sheet");
+        };
+        let span = sub(end, a);
+        let len = dot(span, span).sqrt();
+        let mut plane = Plane { origin: a, x, y };
+        if dot(plane.normal(), span) < 0.0 {
+            plane.origin = end;
+        }
+        let section = threebcad_kernel::sheet::bend_section(radius, t, angle, length);
+        self.join(b, Self::bend_tool(section, plane, 0.0, len))
+    }
+
+    fn sketched_bend(
+        &mut self,
+        h: &History,
+        face: &crate::naming::FaceRef,
+        sketch: FeatureId,
+        angle: f64,
+        flip: bool,
+    ) -> Result<()> {
+        let (t, radius, k) = self.s.sheet.ok_or_else(|| anyhow!("add a Base Flange first"))?;
+        ensure!(
+            angle > 1e-3 && angle < PI - 1e-3,
+            "the bend angle is between 0 and 180 degrees"
+        );
+        let (b, f) = self.resolve_face(face)?;
+        let flat = self.s.bodies[b].topo.faces[f]
+            .plane
+            .ok_or_else(|| anyhow!("pick a flat face of the sheet"))?;
+        let n = flat.normal();
+        let (sk, plane) = self.sketch(h, sketch)?;
+        let lines: Vec<_> = sk
+            .entity_ids()
+            .filter(|&e| !sk.entity(e).construction)
+            .filter_map(|e| match sk.entity(e).geom {
+                Geometry::Line { a, b } => Some((plane.to_world(sk.point(a)), plane.to_world(sk.point(b)))),
+                _ => None,
+            })
+            .collect();
+        let &[(p0, p1)] = lines.as_slice() else {
+            bail!("the bend sketch needs exactly one line");
+        };
+        ensure!(
+            dot(sub(p0, flat.origin), n).abs() < 1e-6 && dot(sub(p1, flat.origin), n).abs() < 1e-6,
+            "draw the bend line on the picked face"
+        );
+        let d = unit(sub(p1, p0));
+        let x = scale3(cross(d, n), if flip { -1.0 } else { 1.0 });
+        let ba = threebcad_kernel::sheet::bend_allowance(radius, t, k, angle);
+        // The bend takes `ba` of flat material, half each side of the line.
+        let start = add3(p0, scale3(x, -ba / 2.0));
+        let frame = Plane { origin: start, x, y: n };
+        let z = frame.normal();
+        let body = &self.s.bodies[b];
+        let (lo, hi) = boolean::bbox(&body.solid);
+        let big = norm(sub(hi, lo)) + norm(sub(start, lo));
+        let axis = add3(start, scale3(n, radius));
+        // The side beyond the line turns about the bend's axis and gives up the bend's flat length.
+        let turn = |v: P3| sub(apply_mat(&mat_rotate(axis, z, angle), add3(axis, v)), axis);
+        let moved_frame = Plane {
+            origin: apply_mat(&mat_rotate(axis, z, angle), sub(frame.origin, scale3(x, ba))),
+            x: turn(x),
+            y: turn(n),
+        };
+        let half = |plane: Plane, x0: f64, x1: f64| {
+            threebcad_kernel::tool::polygon(&[[x0, -big], [x1, -big], [x1, big], [x0, big]])
+                .and_then(|r| Self::bend_tool(r, plane, -big, big).solids())
+        };
+        let one = |mut v: Vec<Solid>| {
+            ensure!(v.len() == 1, "the bend line must cross the sheet exactly once");
+            Ok(v.remove(0))
+        };
+        let fixed = one(boolean::subtract(&body.solid, &half(frame, 0.0, big)?[0])?)?;
+        // Moved first, cut second: truck cannot move what a boolean made.
+        let whole = threebcad_kernel::sheet::moved(&body.solid, mat_translate(scale3(x, -ba)))?;
+        let whole = threebcad_kernel::sheet::moved(&whole, mat_rotate(axis, z, angle))?;
+        let moved = one(boolean::subtract(&whole, &half(moved_frame, -big, ba)?[0])?)?;
+        // The cut's width across the sheet, from the fixed part's new face.
+        let along: Vec<f64> = analyze(&fixed)
+            .faces
+            .iter()
+            .filter(|f| {
+                f.plane
+                    .is_some_and(|p| dot(p.normal(), x) > 1.0 - 1e-6 && dot(sub(p.origin, start), x).abs() < 1e-5)
+            })
+            .flat_map(|f| f.tris.iter().flatten().map(|&p| dot(sub(p, start), z)))
+            .collect();
+        let z0 = along.iter().copied().fold(f64::INFINITY, f64::min);
+        let z1 = along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        ensure!(z1 - z0 > 1e-6, "the bend line does not cross the sheet");
+        let section = threebcad_kernel::sheet::bend_section(radius, t, angle, 0.0);
+        let bend = Self::bend_tool(section, frame, z0, z1);
+        let pieces = self.tool_bodies(&bend, 0)?;
+        let (bend_solid, bend_topo, bend_tags) = pieces.into_iter().next().ok_or_else(|| anyhow!("no bend"))?;
+        let glued = threebcad_kernel::sheet::glue(&fixed, &bend_solid)?;
+        let glued = threebcad_kernel::sheet::glue(&glued, &moved)?;
+        let old = &self.s.bodies[b];
+        let src: [(&Topology, &[FaceTag]); 2] = [(&old.topo, &old.tags), (&bend_topo, &bend_tags)];
+        let body = self.make_body(glued, &src, old.csg.clone());
+        self.s.bodies[b] = body;
+        Ok(())
     }
 
     /// `edge_feature` on resolved (body, edge) pairs.
