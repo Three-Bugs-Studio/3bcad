@@ -416,6 +416,16 @@ impl PartDocument {
     }
 
     /// Persistent reference to a face of the current bodies.
+    /// The unfolded sheet metal part, for the flat pattern DXF.
+    pub fn flat_pattern(&self) -> anyhow::Result<threebcad_kernel::sheet::Flat> {
+        let (t, _, k) = self
+            .built
+            .sheet
+            .ok_or_else(|| anyhow::anyhow!("this part has no Base Flange"))?;
+        anyhow::ensure!(self.built.bodies.len() == 1, "the flat pattern needs a single body");
+        threebcad_kernel::sheet::unfold(&self.built.bodies[0].topo, t, k)
+    }
+
     pub fn face_ref(&self, body: usize, face: usize) -> Option<FaceRef> {
         naming::face_ref(self.bodies(), body, face)
     }
