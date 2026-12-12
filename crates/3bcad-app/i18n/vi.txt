@@ -2088,3 +2088,37 @@ en: Pin diameter
 vi: Đường kính chốt
 en: Pin length
 vi: Chiều dài chốt
+en: Base Flange
+vi: Tấm gốc
+en: Edge Flange
+vi: Gấp mép
+en: Sketched Bend
+vi: Gấp theo phác thảo
+en: Flat Pattern DXF
+vi: DXF khai triển
+en: Unfold the sheet and save it for cutting
+vi: Khai triển tấm và lưu để cắt
+en: Select a sketch: a sheet 1 mm thick (a later one is a tab along a whole edge)
+vi: Chọn một phác thảo: tấm dày 1 mm (lần sau là phần nối dọc theo cả một cạnh)
+en: Select a straight sheet edge: the flange turns towards the face the edge is picked on
+vi: Chọn một cạnh thẳng của tấm: mép gấp về phía mặt chứa cạnh đó
+en: Select a sketch with one line, then Ctrl+click the sheet face it is drawn on
+vi: Chọn phác thảo có một đường thẳng, rồi Ctrl+nhấp mặt tấm chứa nó
+en: Base Flange: select a sketch first
+vi: Tấm gốc: hãy chọn một phác thảo trước
+en: Edge Flange: select a sheet edge first
+vi: Gấp mép: hãy chọn một cạnh của tấm trước
+en: Sketched Bend: select a sketch, then Ctrl+click its face
+vi: Gấp theo phác thảo: chọn phác thảo, rồi Ctrl+nhấp mặt của nó
+en: Bend radius
+vi: Bán kính uốn
+en: K-factor
+vi: Hệ số K
+en: Move the other side
+vi: Gấp phía còn lại
+en: The first Base Flange sets the bend radius and K-factor of the whole sheet.
+vi: Tấm gốc đầu tiên quy định bán kính uốn và hệ số K cho cả tấm.
+en: Base-Flange
+vi: Tấm gốc
+en: Edge-Flange
+vi: Gấp mép
