@@ -531,6 +531,8 @@ impl FeatureKind {
             FeatureKind::Dome { height, .. } => put!(1, "Height", Length, Some(height)),
             FeatureKind::Wrap { depth, .. } => put!(1, "Depth", Length, Some(depth)),
             FeatureKind::Fit { clearance, .. } => put!(1, "Clearance", Length, Some(clearance)),
+            FeatureKind::SurfaceExtrude { depth, .. } => put!(1, "Depth", Length, Some(depth)),
+            FeatureKind::Thicken { thickness, .. } => put!(1, "Thickness", Length, Some(thickness)),
             FeatureKind::SheetBase {
                 thickness,
                 radius,
