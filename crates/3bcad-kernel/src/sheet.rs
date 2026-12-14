@@ -4,7 +4,7 @@
 //! towards (that face is at y = 0, the sheet fills y ∈ [-t, 0]).
 
 use std::collections::HashMap;
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use anyhow::{anyhow, bail, ensure, Result};
 use truck_modeling::{Curve, Matrix4, Point3, Solid, Transform, Transformed};
@@ -237,6 +237,7 @@ pub fn unfold(topo: &Topology, t: f64, k: f64) -> Result<Flat> {
     let mut seen = vec![false; topo.faces.len()];
     seen[start] = true;
     let mut queue = vec![(start, first)];
+    let mut curved: Vec<Vec<[f64; 2]>> = Vec::new();
     while let Some((f, place)) = queue.pop() {
         let n = normal(f).expect("only flat faces are queued");
         let mut hinges = Vec::new();
@@ -315,25 +316,75 @@ pub fn unfold(topo: &Topology, t: f64, k: f64) -> Result<Flat> {
                 continue;
             }
             match edge.curve {
-                EdgeCurve::Circle { center, radius, .. } if crate::edge_ops::full_circle(topo, e) => {
-                    let c = place.map(center);
-                    if !flat
-                        .circles
-                        .iter()
-                        .any(|&(o, r)| (o[0] - c[0]).hypot(o[1] - c[1]) + (r - radius).abs() < 1e-3)
-                    {
-                        flat.circles.push((c, radius));
-                    }
-                }
                 EdgeCurve::Line { a, b } => flat.cuts.push(vec![place.map(a), place.map(b)]),
-                _ => flat.cuts.push(edge.points.iter().map(|&p| place.map(p)).collect()),
+                _ => curved.push(edge.points.iter().map(|&p| place.map(p)).collect()),
             }
         }
     }
+    split_circles(curved, &mut flat);
     if flat.cuts.is_empty() && flat.circles.is_empty() {
         bail!("there is nothing to flatten");
     }
     Ok(flat)
+}
+
+/// Sorts the curved cuts: pieces that close a whole circle become one, the rest stay polylines.
+/// The fit is loose because the rim a boolean leaves is only close to a circle.
+fn split_circles(curved: Vec<Vec<[f64; 2]>>, flat: &mut Flat) {
+    // Centre, radius, angle covered and the pieces on it.
+    type Rim = ([f64; 2], f64, f64, Vec<Vec<[f64; 2]>>);
+    let mut found: Vec<Rim> = Vec::new();
+    for points in curved {
+        let Some((c, r)) = fit_circle(&points) else {
+            flat.cuts.push(points);
+            continue;
+        };
+        let swept: f64 = points
+            .windows(2)
+            .map(|w| {
+                let (a, b) = ([w[0][0] - c[0], w[0][1] - c[1]], [w[1][0] - c[0], w[1][1] - c[1]]);
+                (a[0] * b[1] - a[1] * b[0]).abs().atan2(a[0] * b[0] + a[1] * b[1])
+            })
+            .sum();
+        let same = found
+            .iter_mut()
+            .find(|g| (g.0[0] - c[0]).hypot(g.0[1] - c[1]) < 1e-2 && (g.1 - r).abs() < 1e-2);
+        match same {
+            Some(g) => {
+                g.2 += swept;
+                g.3.push(points);
+            }
+            None => found.push((c, r, swept, vec![points])),
+        }
+    }
+    for (c, r, swept, pieces) in found {
+        if swept > TAU - 1e-2 {
+            flat.circles.push((c, r));
+        } else {
+            flat.cuts.extend(pieces);
+        }
+    }
+}
+
+/// The circle through three spread points, if all of them lie on it.
+fn fit_circle(points: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
+    let n = points.len();
+    if n < 4 {
+        return None;
+    }
+    let (p, q, r) = (points[0], points[n / 3], points[2 * n / 3]);
+    let (u, v) = ([q[0] - p[0], q[1] - p[1]], [r[0] - p[0], r[1] - p[1]]);
+    let d = 2.0 * (u[0] * v[1] - u[1] * v[0]);
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let (uu, vv) = (u[0] * u[0] + u[1] * u[1], v[0] * v[0] + v[1] * v[1]);
+    let c = [p[0] + (v[1] * uu - u[1] * vv) / d, p[1] + (u[0] * vv - v[0] * uu) / d];
+    let radius = (p[0] - c[0]).hypot(p[1] - c[1]);
+    points
+        .iter()
+        .all(|x| ((x[0] - c[0]).hypot(x[1] - c[1]) - radius).abs() < 1e-3)
+        .then_some((c, radius))
 }
 
 /// Whether the cylinder `face` is tangent to a flat of normal `n` at `p`.
@@ -344,6 +395,25 @@ fn normal_matches(topo: &Topology, face: usize, p: P3, n: P3) -> bool {
         let radial = sub(off, axis.map(|x| x * dot(off, axis)));
         norm(cross(unit(radial), n)) < 1e-2
     })
+}
+
+#[cfg(test)]
+mod circle_tests {
+    #[test]
+    fn a_slightly_uneven_rim_in_two_halves_is_still_a_circle() {
+        let half = |from: f64| {
+            (0..=12)
+                .map(|i| {
+                    let a = from + std::f64::consts::PI * f64::from(i) / 12.0;
+                    let r = 2.0 + 1e-5 * f64::from(i % 3);
+                    [8.0 + r * a.cos(), 15.0 + r * a.sin()]
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut flat = super::Flat::default();
+        super::split_circles(vec![half(0.0), half(std::f64::consts::PI)], &mut flat);
+        assert_eq!((flat.circles.len(), flat.cuts.len()), (1, 0));
+    }
 }
 
 #[cfg(test)]
