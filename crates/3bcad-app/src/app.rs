@@ -321,7 +321,9 @@ impl App {
                 refs.push(ModelRef::Vertex { body, vertex });
             }
         }
-        for (id, mesh) in &self.doc.built().meshes {
+        let built = self.doc.built();
+        let surfaces = built.surfaces.iter().map(|(id, _, mesh)| (id, mesh));
+        for (id, mesh) in built.meshes.iter().map(|(id, mesh)| (id, mesh)).chain(surfaces) {
             if self.doc.history().is_suppressed(*id) {
                 continue;
             }
