@@ -987,6 +987,27 @@ impl App {
     }
 
     /// Exports the selected sketch, or the selected planar face's outline, as DXF.
+    pub fn export_cut_list(&mut self) {
+        let csv = match self.doc.cut_list_csv() {
+            Ok(csv) => csv,
+            Err(e) => {
+                self.status = e.to_string();
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CSV", &["csv"])
+            .set_file_name(format!("{}-cut-list.csv", self.doc.name))
+            .save_file()
+        else {
+            return;
+        };
+        self.status = match std::fs::write(&path, csv) {
+            Ok(()) => trf("Exported {}", &[&path.display()]),
+            Err(e) => e.to_string(),
+        };
+    }
+
     pub fn export_flat_dxf(&mut self) {
         let flat = match self.doc.flat_pattern() {
             Ok(flat) => flat,
