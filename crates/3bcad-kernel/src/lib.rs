@@ -17,14 +17,17 @@ pub mod round;
 pub mod sheet;
 pub mod skin;
 pub mod solid;
+pub mod surface;
 pub mod sweep;
 pub mod thread;
 pub mod tool;
 pub mod topology;
+pub mod weld;
 pub mod wrap;
 
 pub use solid::{extract_solid, CompressedSolid, Plane, Solid};
 pub use tool::{Draft, Tool, ToolFace};
+pub use truck_modeling::Shell;
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
