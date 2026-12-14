@@ -119,6 +119,10 @@ impl History {
             | FeatureKind::SketchPattern { sketch, .. }
             | FeatureKind::Wrap { sketch, .. }
             | FeatureKind::SheetBase { sketch, .. }
+            | FeatureKind::Weldment { sketch, .. }
+            | FeatureKind::SurfaceExtrude { sketch, .. }
+            | FeatureKind::SurfaceRevolve { sketch, .. }
+            | FeatureKind::PlanarSurface { sketch }
             | FeatureKind::SketchedBend { sketch, .. } => vec![*sketch],
             FeatureKind::Sweep(w) => match (&w.profile, w.path) {
                 (SweepProfile::Sketch(p), CurveRef::Sketch(c)) => vec![*p, c],
