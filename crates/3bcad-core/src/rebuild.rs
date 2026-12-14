@@ -21,6 +21,7 @@ use crate::naming::{self, FaceTag, Named};
 use crate::{FeatureId, History};
 
 mod advanced;
+mod frames;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpKind {
@@ -89,6 +90,14 @@ pub struct Rebuild {
     pub curves: HashMap<FeatureId, Vec<P3>>,
     /// Sheet metal settings of the first Base Flange: thickness, inside bend radius, K-factor.
     pub sheet: Option<(f64, f64, f64)>,
+    /// Open surfaces and their display meshes.
+    pub surfaces: Vec<(
+        FeatureId,
+        Arc<threebcad_kernel::Shell>,
+        Arc<threebcad_kernel::mesher::PrintMesh>,
+    )>,
+    /// Profile, long-point length and end cut angles (degrees) of each weldment member.
+    pub members: Vec<(FeatureId, String, f64, [f64; 2])>,
     /// Imported reference meshes (not solids).
     pub meshes: Vec<(FeatureId, Arc<threebcad_kernel::mesher::PrintMesh>)>,
     /// Features evaluated in this rebuild (the rest came from the cache).
@@ -808,6 +817,17 @@ impl Eval {
                 Ok(())
             }
             FeatureKind::Extrude(e) => self.extrude(h, &e),
+            FeatureKind::Weldment { sketch, profile } => self.weldment(h, sketch, &profile),
+            FeatureKind::SurfaceExtrude { sketch, depth } => self.surface_extrude(h, sketch, depth),
+            FeatureKind::SurfaceRevolve { sketch, angle } => self.surface_revolve(h, sketch, angle),
+            FeatureKind::SurfaceLoft { from, to } => self.surface_loft(h, from, to),
+            FeatureKind::PlanarSurface { sketch } => self.planar_surface(h, sketch),
+            FeatureKind::Knit { surfaces } => self.knit(&surfaces),
+            FeatureKind::Thicken {
+                surface,
+                thickness,
+                reverse,
+            } => self.thicken(h, surface, thickness, reverse),
             FeatureKind::SheetBase {
                 sketch,
                 thickness,
