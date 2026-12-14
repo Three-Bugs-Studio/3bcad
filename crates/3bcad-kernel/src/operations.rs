@@ -64,7 +64,7 @@ pub fn extrude(regions: &[ProfileRegion], depth: f64, plane: &Plane) -> Result<V
         .collect()
 }
 
-/// A closed loop as a truck wire at height `z` of the sketch plane's local frame.
+/// A closed loop, or an open chain, as a truck wire at height `z` of the sketch plane's local frame.
 pub fn wire_at(lp: &[ProfileSegment], z: f64) -> Result<Wire> {
     let pt = |[x, y]: [f64; 2]| Point3::new(x, y, z);
     if let [ProfileSegment::Circle { center, radius, ccw }] = *lp {
@@ -79,15 +79,20 @@ pub fn wire_at(lp: &[ProfileSegment], z: f64) -> Result<Wire> {
         ProfileSegment::Bezier(b) => Ok(b[0]),
         ProfileSegment::Circle { .. } => Err(anyhow!("a circle must be a loop by itself")),
     };
-    let vertices: Vec<Vertex> = lp
+    let mut vertices: Vec<Vertex> = lp
         .iter()
         .map(|s| start(s).map(|p| builder::vertex(pt(p))))
         .collect::<Result<_>>()?;
     let n = lp.len();
+    let (first, last) = (start(&lp[0])?, crate::offset::seg_end(&lp[n - 1]));
+    if (first[0] - last[0]).hypot(first[1] - last[1]) > 1e-6 {
+        vertices.push(builder::vertex(pt(last)));
+    }
+    let count = vertices.len();
     lp.iter()
         .enumerate()
         .map(|(i, s)| {
-            let (v0, v1) = (&vertices[i], &vertices[(i + 1) % n]);
+            let (v0, v1) = (&vertices[i], &vertices[(i + 1) % count]);
             Ok(match *s {
                 ProfileSegment::Line { .. } => builder::line(v0, v1),
                 ProfileSegment::Arc { center, from, to, ccw } => {
