@@ -689,6 +689,39 @@ pub enum FeatureKind {
     },
     /// Sheet metal: a closed profile as thick as the sheet, with the sheet's bend settings. A later
     /// one is a tab, which must share a whole edge with the sheet.
+    /// A structural member along every line of a sketch, mitred where two lines meet.
+    Weldment {
+        sketch: FeatureId,
+        /// A name from `threebcad_kernel::weld::PROFILES`.
+        profile: String,
+    },
+    SurfaceExtrude {
+        sketch: FeatureId,
+        depth: f64,
+    },
+    /// Turns the sketch about its first construction line.
+    SurfaceRevolve {
+        sketch: FeatureId,
+        /// Radians.
+        angle: f64,
+    },
+    /// The ruled surface between the curves of two sketches.
+    SurfaceLoft {
+        from: FeatureId,
+        to: FeatureId,
+    },
+    PlanarSurface {
+        sketch: FeatureId,
+    },
+    Knit {
+        surfaces: Vec<FeatureId>,
+    },
+    /// A solid from an extruded, revolved or planar surface.
+    Thicken {
+        surface: FeatureId,
+        thickness: f64,
+        reverse: bool,
+    },
     SheetBase {
         sketch: FeatureId,
         thickness: f64,
@@ -804,6 +837,13 @@ impl FeatureKind {
             FeatureKind::Dome { .. } => "Dome",
             FeatureKind::Wrap { .. } => "Wrap",
             FeatureKind::Fit { .. } => "Fit",
+            FeatureKind::Weldment { .. } => "Weldment",
+            FeatureKind::SurfaceExtrude { .. } => "Surface-Extrude",
+            FeatureKind::SurfaceRevolve { .. } => "Surface-Revolve",
+            FeatureKind::SurfaceLoft { .. } => "Surface-Loft",
+            FeatureKind::PlanarSurface { .. } => "Planar Surface",
+            FeatureKind::Knit { .. } => "Knit",
+            FeatureKind::Thicken { .. } => "Thicken",
             FeatureKind::SheetBase { .. } => "Base-Flange",
             FeatureKind::EdgeFlange { .. } => "Edge-Flange",
             FeatureKind::SketchedBend { .. } => "Sketched Bend",
@@ -998,7 +1038,14 @@ impl FeatureKind {
                 out.push(*sketch);
                 face(f, &mut out);
             }
-            FeatureKind::SheetBase { sketch, .. } => out.push(*sketch),
+            FeatureKind::SheetBase { sketch, .. }
+            | FeatureKind::Weldment { sketch, .. }
+            | FeatureKind::SurfaceExtrude { sketch, .. }
+            | FeatureKind::SurfaceRevolve { sketch, .. }
+            | FeatureKind::PlanarSurface { sketch } => out.push(*sketch),
+            FeatureKind::SurfaceLoft { from, to } => out.extend([*from, *to]),
+            FeatureKind::Knit { surfaces } => out.extend(surfaces.iter().copied()),
+            FeatureKind::Thicken { surface, .. } => out.push(*surface),
             FeatureKind::EdgeFlange { edge: e, .. } => edge(e, &mut out),
             FeatureKind::SketchedBend { face: f, sketch, .. } => {
                 out.push(*sketch);
