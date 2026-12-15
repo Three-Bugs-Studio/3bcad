@@ -7,6 +7,8 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-15
+
 ### Added
 
 - Weldments (#111): a member along every line of a sketch from a library of tubes, bars and angles, mitred
@@ -460,7 +462,8 @@ First public preview of 3BCAD.
 - Send to Slicer for OrcaSlicer, Bambu Studio and PrusaSlicer.
 - App version shown in the title bar and ribbon, linking to these release notes.
 
-[Unreleased]: https://github.com/Three-Bugs-Studio/3bcad/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Three-Bugs-Studio/3bcad/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Three-Bugs-Studio/3bcad/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Three-Bugs-Studio/3bcad/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Three-Bugs-Studio/3bcad/releases/tag/v1.1.0
 [1.0.1]: https://github.com/Three-Bugs-Studio/3bcad/releases/tag/v1.0.1
