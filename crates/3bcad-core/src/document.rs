@@ -416,6 +416,35 @@ impl PartDocument {
     }
 
     /// Persistent reference to a face of the current bodies.
+    /// The weldment members as CSV, identical ones counted together.
+    pub fn cut_list_csv(&self) -> anyhow::Result<String> {
+        let mut rows: Vec<(String, u32)> = Vec::new();
+        for (_, profile, length, [a, b]) in &self.built.members {
+            let (a, b) = (a.min(*b), a.max(*b));
+            let row = format!("{profile},{length:.1},{a:.1},{b:.1}");
+            match rows.iter_mut().find(|r| r.0 == row) {
+                Some(r) => r.1 += 1,
+                None => rows.push((row, 1)),
+            }
+        }
+        anyhow::ensure!(!rows.is_empty(), "this part has no weldment members");
+        let mut out = String::from("Quantity,Profile,Length (mm),Cut angle 1,Cut angle 2\n");
+        for (row, n) in rows {
+            out += &format!("{n},{row}\n");
+        }
+        Ok(out)
+    }
+
+    /// The unfolded sheet metal part, for the flat pattern DXF.
+    pub fn flat_pattern(&self) -> anyhow::Result<threebcad_kernel::sheet::Flat> {
+        let (t, _, k) = self
+            .built
+            .sheet
+            .ok_or_else(|| anyhow::anyhow!("this part has no Base Flange"))?;
+        anyhow::ensure!(self.built.bodies.len() == 1, "the flat pattern needs a single body");
+        threebcad_kernel::sheet::unfold(&self.built.bodies[0].topo, t, k)
+    }
+
     pub fn face_ref(&self, body: usize, face: usize) -> Option<FaceRef> {
         naming::face_ref(self.bodies(), body, face)
     }

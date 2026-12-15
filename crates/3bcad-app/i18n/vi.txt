@@ -2088,3 +2088,91 @@ en: Pin diameter
 vi: Đường kính chốt
 en: Pin length
 vi: Chiều dài chốt
+en: Base Flange
+vi: Tấm gốc
+en: Edge Flange
+vi: Gấp mép
+en: Sketched Bend
+vi: Gấp theo phác thảo
+en: Flat Pattern DXF
+vi: DXF khai triển
+en: Unfold the sheet and save it for cutting
+vi: Khai triển tấm và lưu để cắt
+en: Select a sketch: a sheet 1 mm thick (a later one is a tab along a whole edge)
+vi: Chọn một phác thảo: tấm dày 1 mm (lần sau là phần nối dọc theo cả một cạnh)
+en: Select a straight sheet edge: the flange turns towards the face the edge is picked on
+vi: Chọn một cạnh thẳng của tấm: mép gấp về phía mặt chứa cạnh đó
+en: Select a sketch with one line, then Ctrl+click the sheet face it is drawn on
+vi: Chọn phác thảo có một đường thẳng, rồi Ctrl+nhấp mặt tấm chứa nó
+en: Base Flange: select a sketch first
+vi: Tấm gốc: hãy chọn một phác thảo trước
+en: Edge Flange: select a sheet edge first
+vi: Gấp mép: hãy chọn một cạnh của tấm trước
+en: Sketched Bend: select a sketch, then Ctrl+click its face
+vi: Gấp theo phác thảo: chọn phác thảo, rồi Ctrl+nhấp mặt của nó
+en: Bend radius
+vi: Bán kính uốn
+en: K-factor
+vi: Hệ số K
+en: Move the other side
+vi: Gấp phía còn lại
+en: The first Base Flange sets the bend radius and K-factor of the whole sheet.
+vi: Tấm gốc đầu tiên quy định bán kính uốn và hệ số K cho cả tấm.
+en: Base-Flange
+vi: Tấm gốc
+en: Edge-Flange
+vi: Gấp mép
+en: Weldment
+vi: Khung hàn
+en: Cut List
+vi: Bảng cắt
+en: Surface Extrude
+vi: Mặt đùn
+en: Surface Revolve
+vi: Mặt xoay
+en: Surface Loft
+vi: Mặt chuyển tiếp
+en: Planar Surface
+vi: Mặt phẳng kín
+en: Knit
+vi: Ghép mặt
+en: Thicken
+vi: Tạo độ dày
+en: {} surfaces
+vi: {} mặt
+en: Surface-Extrude
+vi: Mặt đùn
+en: Surface-Revolve
+vi: Mặt xoay
+en: Surface-Loft
+vi: Mặt chuyển tiếp
+en: Select a sketch of straight lines: a member along each, mitred at corners
+vi: Chọn phác thảo gồm các đường thẳng: mỗi đường là một thanh, cắt vát ở góc
+en: Save the weldment members and their lengths as CSV
+vi: Lưu các thanh khung và chiều dài ra CSV
+en: Select a sketch: its curves swept into a surface
+vi: Chọn phác thảo: quét các đường của nó thành mặt
+en: Select a sketch with a centerline to turn its curves about
+vi: Chọn phác thảo có đường tâm để xoay các đường quanh đó
+en: Select two sketches with the same number of segments
+vi: Chọn hai phác thảo có cùng số đoạn
+en: Select a sketch with a closed outline
+vi: Chọn phác thảo có đường bao kín
+en: Select surfaces that share edges; a closed set becomes a solid
+vi: Chọn các mặt chung cạnh; bộ mặt kín sẽ thành khối đặc
+en: Select an extruded, revolved or planar surface
+vi: Chọn mặt đùn, mặt xoay hoặc mặt phẳng kín
+en: Weldment: select a sketch of lines first
+vi: Khung hàn: hãy chọn phác thảo đường thẳng trước
+en: Surface Extrude: select a sketch first
+vi: Mặt đùn: hãy chọn một phác thảo trước
+en: Surface Revolve: select a sketch first
+vi: Mặt xoay: hãy chọn một phác thảo trước
+en: Surface Loft: select two sketches (Ctrl+click)
+vi: Mặt chuyển tiếp: chọn hai phác thảo (Ctrl+nhấp)
+en: Planar Surface: select a sketch first
+vi: Mặt phẳng kín: hãy chọn một phác thảo trước
+en: Knit: select two surfaces or more (Ctrl+click)
+vi: Ghép mặt: chọn từ hai mặt trở lên (Ctrl+nhấp)
+en: Thicken: select a surface first
+vi: Tạo độ dày: hãy chọn một mặt trước

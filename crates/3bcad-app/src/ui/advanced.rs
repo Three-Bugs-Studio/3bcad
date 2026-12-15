@@ -542,6 +542,76 @@ pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId,
                 "A round face gets a spherical cap; other faces a smooth elliptical one.",
             ));
         }
+        FeatureKind::Weldment { sketch, profile } => {
+            sketch_combo(ed, ui, "weld_sketch", h, me, sketch);
+            egui::ComboBox::from_label(tr("Profile"))
+                .selected_text(profile.as_str())
+                .show_ui(ui, |ui| {
+                    for (name, _) in threebcad_kernel::weld::PROFILES {
+                        ed.track(ui.selectable_value(profile, name.to_string(), *name));
+                    }
+                });
+        }
+        FeatureKind::SurfaceExtrude { sketch, depth } => {
+            sketch_combo(ed, ui, "surface_sketch", h, me, sketch);
+            signed(ed, ui, "Depth", depth);
+        }
+        FeatureKind::SurfaceRevolve { sketch, angle } => {
+            sketch_combo(ed, ui, "surface_sketch", h, me, sketch);
+            ed.angle(ui, "Angle", angle, 1.0..=360.0);
+        }
+        FeatureKind::SurfaceLoft { from, to } => {
+            sketch_combo(ed, ui, "loft_from", h, me, from);
+            sketch_combo(ed, ui, "loft_to", h, me, to);
+        }
+        FeatureKind::PlanarSurface { sketch } => sketch_combo(ed, ui, "surface_sketch", h, me, sketch),
+        FeatureKind::Knit { surfaces } => {
+            ui.label(trf("{} surfaces", &[&surfaces.len()]));
+        }
+        FeatureKind::Thicken { thickness, reverse, .. } => {
+            ed.length(ui, "Thickness", thickness, 0.01);
+            ed.check(ui, reverse, "Reverse");
+        }
+        FeatureKind::SheetBase {
+            sketch,
+            thickness,
+            radius,
+            k_factor,
+            reverse,
+        } => {
+            sketch_combo(ed, ui, "sheet_sketch", h, me, sketch);
+            ed.length(ui, "Thickness", thickness, 0.01);
+            ed.length(ui, "Bend radius", radius, 0.01);
+            ui.horizontal(|ui| {
+                ui.label(tr("K-factor"));
+                ed.track(ui.add(number(k_factor).speed(0.01).range(0.0..=1.0)));
+            });
+            ed.check(ui, reverse, "Reverse");
+            ui.weak(tr(
+                "The first Base Flange sets the bend radius and K-factor of the whole sheet.",
+            ));
+        }
+        FeatureKind::EdgeFlange { edge, angle, length } => {
+            ui.horizontal(|ui| {
+                ui.label(tr("Edge"));
+                if ed.button(ui, "Use selection", !p.edges.is_empty()) {
+                    *edge = p.edges[0].clone();
+                }
+            });
+            ed.angle(ui, "Angle", angle, 1.0..=179.0);
+            ed.length(ui, "Length", length, 0.01);
+        }
+        FeatureKind::SketchedBend {
+            face,
+            sketch,
+            angle,
+            flip,
+        } => {
+            sketch_combo(ed, ui, "bend_sketch", h, me, sketch);
+            face_line(ed, ui, "Flat face", face, p);
+            ed.angle(ui, "Angle", angle, 1.0..=179.0);
+            ed.check(ui, flip, "Move the other side");
+        }
         FeatureKind::Wrap {
             sketch,
             face,
@@ -787,8 +857,198 @@ fn helix(app: &mut App) {
     );
 }
 
+fn is_surface(kind: &FeatureKind) -> bool {
+    matches!(
+        kind,
+        FeatureKind::SurfaceExtrude { .. }
+            | FeatureKind::SurfaceRevolve { .. }
+            | FeatureKind::SurfaceLoft { .. }
+            | FeatureKind::PlanarSurface { .. }
+            | FeatureKind::Knit { .. }
+    )
+}
+
+/// A command on the selected sketch.
+fn on_sketch(app: &mut App, missing: &str, kind: impl FnOnce(FeatureId) -> FeatureKind) {
+    match picked(app, FeatureKind::is_sketch).first().copied() {
+        Some(sketch) => create(app, kind(sketch)),
+        None => app.status = tr(missing).into(),
+    }
+}
+
+/// Weldments and surfaces.
+fn frames(app: &mut App, ui: &mut egui::Ui) {
+    stack(ui, |ui| {
+        if small(
+            ui,
+            "rib",
+            "Weldment",
+            "Select a sketch of straight lines: a member along each, mitred at corners",
+        ) {
+            on_sketch(app, "Weldment: select a sketch of lines first", |sketch| {
+                FeatureKind::Weldment {
+                    sketch,
+                    profile: threebcad_kernel::weld::PROFILES[0].0.into(),
+                }
+            });
+        }
+        if small(
+            ui,
+            "export",
+            "Cut List",
+            "Save the weldment members and their lengths as CSV",
+        ) {
+            app.export_cut_list();
+        }
+    });
+    stack(ui, |ui| {
+        if small(
+            ui,
+            "extrude",
+            "Surface Extrude",
+            "Select a sketch: its curves swept into a surface",
+        ) {
+            on_sketch(app, "Surface Extrude: select a sketch first", |sketch| {
+                FeatureKind::SurfaceExtrude { sketch, depth: 10.0 }
+            });
+        }
+        if small(
+            ui,
+            "revolve",
+            "Surface Revolve",
+            "Select a sketch with a centerline to turn its curves about",
+        ) {
+            on_sketch(app, "Surface Revolve: select a sketch first", |sketch| {
+                FeatureKind::SurfaceRevolve {
+                    sketch,
+                    angle: std::f64::consts::TAU,
+                }
+            });
+        }
+        if small(
+            ui,
+            "wrap",
+            "Surface Loft",
+            "Select two sketches with the same number of segments",
+        ) {
+            match picked(app, FeatureKind::is_sketch)[..] {
+                [from, to] => create(app, FeatureKind::SurfaceLoft { from, to }),
+                _ => app.status = tr("Surface Loft: select two sketches (Ctrl+click)").into(),
+            }
+        }
+    });
+    stack(ui, |ui| {
+        if small(ui, "plane", "Planar Surface", "Select a sketch with a closed outline") {
+            on_sketch(app, "Planar Surface: select a sketch first", |sketch| {
+                FeatureKind::PlanarSurface { sketch }
+            });
+        }
+        if small(
+            ui,
+            "mirror",
+            "Knit",
+            "Select surfaces that share edges; a closed set becomes a solid",
+        ) {
+            let surfaces = picked(app, is_surface);
+            if surfaces.len() < 2 {
+                app.status = tr("Knit: select two surfaces or more (Ctrl+click)").into();
+            } else {
+                create(app, FeatureKind::Knit { surfaces });
+            }
+        }
+        if small(ui, "shell", "Thicken", "Select an extruded, revolved or planar surface") {
+            match picked(app, is_surface).first().copied() {
+                Some(surface) => create(
+                    app,
+                    FeatureKind::Thicken {
+                        surface,
+                        thickness: 1.0,
+                        reverse: false,
+                    },
+                ),
+                None => app.status = tr("Thicken: select a surface first").into(),
+            }
+        }
+    });
+}
+
+/// The sheet metal commands.
+fn sheet_metal(app: &mut App, ui: &mut egui::Ui) {
+    stack(ui, |ui| {
+        if small(
+            ui,
+            "extrude",
+            "Base Flange",
+            "Select a sketch: a sheet 1 mm thick (a later one is a tab along a whole edge)",
+        ) {
+            match picked(app, FeatureKind::is_sketch).first().copied() {
+                Some(sketch) => create(
+                    app,
+                    FeatureKind::SheetBase {
+                        sketch,
+                        thickness: 1.0,
+                        radius: 1.0,
+                        k_factor: 0.44,
+                        reverse: false,
+                    },
+                ),
+                None => app.status = tr("Base Flange: select a sketch first").into(),
+            }
+        }
+        if small(
+            ui,
+            "rib",
+            "Edge Flange",
+            "Select a straight sheet edge: the flange turns towards the face the edge is picked on",
+        ) {
+            match app.selected_edges(false).into_iter().next() {
+                Some(edge) => create(
+                    app,
+                    FeatureKind::EdgeFlange {
+                        edge,
+                        angle: std::f64::consts::FRAC_PI_2,
+                        length: 10.0,
+                    },
+                ),
+                None => app.status = tr("Edge Flange: select a sheet edge first").into(),
+            }
+        }
+        if small(
+            ui,
+            "wrap",
+            "Sketched Bend",
+            "Select a sketch with one line, then Ctrl+click the sheet face it is drawn on",
+        ) {
+            let sketch = picked(app, FeatureKind::is_sketch).first().copied();
+            let face = first_face(app, |f| f.plane.is_some());
+            match (sketch, face) {
+                (Some(sketch), Some(face)) => create(
+                    app,
+                    FeatureKind::SketchedBend {
+                        face,
+                        sketch,
+                        angle: std::f64::consts::FRAC_PI_2,
+                        flip: false,
+                    },
+                ),
+                _ => app.status = tr("Sketched Bend: select a sketch, then Ctrl+click its face").into(),
+            }
+        }
+    });
+    if small(
+        ui,
+        "export",
+        "Flat Pattern DXF",
+        "Unfold the sheet and save it for cutting",
+    ) {
+        app.export_flat_dxf();
+    }
+}
+
 /// The fillet variants, thread, dome and wrap.
 pub(crate) fn shaping(app: &mut App, ui: &mut egui::Ui) {
+    sheet_metal(app, ui);
+    frames(app, ui);
     stack(ui, |ui| {
         if small(
             ui,

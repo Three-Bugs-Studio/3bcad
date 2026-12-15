@@ -203,6 +203,11 @@ fn turn(poly: &PolygonMesh) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// The mesh of an open surface, for display.
+pub fn shell_mesh(shell: &truck_modeling::Shell, tol: f64) -> PrintMesh {
+    welded(&Meshed::new_unchecked(vec![shell.robust_triangulation(tol)]))
+}
+
 fn welded(meshed: &Meshed) -> PrintMesh {
     // Face by face (as `to_polygon` merges them), so each triangle knows its face.
     let mut positions = Vec::new();

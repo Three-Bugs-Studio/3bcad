@@ -7,6 +7,17 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Weldments (#111): a member along every line of a sketch from a library of tubes, bars and angles, mitred
+  where two lines meet, and a CSV **Cut List**.
+- Surfaces (#112): **Surface Extrude**, **Revolve**, **Loft**, **Planar Surface**, **Knit** (a closed set
+  becomes a solid) and **Thicken**.
+
+- Sheet metal (#110): **Base Flange** (and tabs along a whole edge), **Edge Flange**, **Sketched Bend** and
+  **Flat Pattern DXF**, with a bend radius and K-factor for the bend allowance. The flat pattern puts cuts
+  on layer 0 and bend centre lines on layer BEND. Make sketched bends before cutting holes into the sheet.
+
 ## [1.2.0] - 2026-11-17
 
 ### Added

@@ -177,9 +177,9 @@ Labels and logos in sketches, splitting big parts for the printer bed, and the S
 
 Post-1.0 workbenches: sheet metal, weldments, surfacing, simulation, scripting.
 
-- [ ] #110 Sheet metal: base flange, edge flange, bends and flat pattern
-- [ ] #111 Weldments: structural members from profiles
-- [ ] #112 Surface modeling: extruded/revolved/lofted surfaces, knit, thicken
+- [x] #110 Sheet metal: base flange, edge flange, bends and flat pattern
+- [x] #111 Weldments: structural members from profiles
+- [x] #112 Surface modeling: extruded/revolved/lofted surfaces, knit, thicken
 - [ ] #115 Scripting and plugin API
 - [ ] #116 Simulation: linear static FEA
 - [ ] #117 Photorealistic rendering
