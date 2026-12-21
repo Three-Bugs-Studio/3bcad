@@ -7,6 +7,8 @@ members = [
     "crates/3bcad-render",
     "crates/3bcad-io",
     "crates/3bcad-app",
+    "crates/3bcad-script",
+    "crates/3bcad-fea",
 ]
 exclude = ["fuzz"]
 
@@ -24,6 +26,8 @@ threebcad-sketch = { path = "crates/3bcad-sketch" }
 threebcad-kernel = { path = "crates/3bcad-kernel" }
 threebcad-render = { path = "crates/3bcad-render" }
 threebcad-io = { path = "crates/3bcad-io" }
+threebcad-script = { path = "crates/3bcad-script" }
+threebcad-fea = { path = "crates/3bcad-fea" }
 
 # Rendering & windowing (eframe = winit + egui-winit + egui-wgpu; egui 0.31 pins wgpu 24 / winit 0.30)
 # accesskit: screen readers and keyboard users reach the UI through the platform's accessibility API.
