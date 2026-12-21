@@ -11,3 +11,5 @@ egui.workspace = true
 egui-wgpu.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
+image = { version = "0.25", default-features = false, features = ["hdr", "png"] }
+anyhow.workspace = true

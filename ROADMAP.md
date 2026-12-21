@@ -180,7 +180,7 @@ Post-1.0 workbenches: sheet metal, weldments, surfacing, simulation, scripting.
 - [x] #110 Sheet metal: base flange, edge flange, bends and flat pattern
 - [x] #111 Weldments: structural members from profiles
 - [x] #112 Surface modeling: extruded/revolved/lofted surfaces, knit, thicken
-- [ ] #115 Scripting and plugin API
-- [ ] #116 Simulation: linear static FEA
-- [ ] #117 Photorealistic rendering
+- [x] #115 Scripting and plugin API
+- [x] #116 Simulation: linear static FEA
+- [x] #117 Photorealistic rendering
 - [ ] #118 Web build (WebGPU)

@@ -7,6 +7,15 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Macros (#115): the `threebcad-script` crate runs [Rhai](https://rhai.rs) scripts that build parts through
+  the feature history, with example macros in `macros/` and a `3bcad-script` command.
+- Stress analysis (#116): the `threebcad-fea` crate solves linear static stress on a voxel tetrahedral mesh
+  with fixtures and loads, and plots the Von Mises stress as a coloured PLY.
+- Path tracing (#117): `threebcad_render::pathtrace` renders parts with metallic or matte materials under an
+  HDRI or sky to PNG, from a macro with `render_png`.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
