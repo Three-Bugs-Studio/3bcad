@@ -1,0 +1,21 @@
+[package]
+name = "threebcad-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Rhai scripting for 3BCAD: macros that build parts"
+
+[dependencies]
+threebcad-core.workspace = true
+threebcad-kernel.workspace = true
+threebcad-sketch.workspace = true
+threebcad-io.workspace = true
+threebcad-render.workspace = true
+rhai = "1"
+anyhow.workspace = true
+
+[[bin]]
+name = "3bcad-script"
+path = "src/main.rs"
