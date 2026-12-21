@@ -171,8 +171,7 @@ impl Scene {
                 continue;
             }
             if n.count > 0 {
-                for k in n.first..n.first + n.count {
-                    let [a, b, c] = self.tris[k];
+                for (k, &[a, b, c]) in self.tris.iter().enumerate().skip(n.first).take(n.count) {
                     let (e1, e2) = (sub(b, a), sub(c, a));
                     let h = cross(d, e2);
                     let det = dot(e1, h);
