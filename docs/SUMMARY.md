@@ -17,6 +17,7 @@
 - [The 3D Print tab](reference/printing.md)
 - [Sheet metal](reference/sheet-metal.md)
 - [Weldments and surfaces](reference/weldments-surfaces.md)
+- [Macros, stress analysis and rendering](reference/macros-fea-render.md)
 - [Assemblies](reference/assemblies.md)
 - [Drawings](reference/drawings.md)
 - [Equations, configurations, appearances and properties](reference/design-intent.md)
