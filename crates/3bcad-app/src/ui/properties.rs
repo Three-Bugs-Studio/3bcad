@@ -917,6 +917,7 @@ fn features_editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId, l
                 | FeatureKind::Loft(_)
                 | FeatureKind::VariableFillet { .. }
                 | FeatureKind::FaceFillet { .. }
+                | FeatureKind::FullRound { .. }
                 | FeatureKind::Dome { .. }
                 | FeatureKind::Wrap { .. }
         );
