@@ -606,6 +606,43 @@ impl App {
         out
     }
 
+    /// Whether a face of the part comes from feature `id`.
+    pub fn made_faces(&self, id: FeatureId) -> bool {
+        self.doc.bodies().iter().flat_map(|b| &b.tags).any(|t| t.feature == id)
+    }
+
+    /// Selects the whole loop of a face the selected edge is on, or, when that is what is selected,
+    /// the loop on the edge's other face.
+    pub fn select_loop(&mut self) {
+        let Some(&ModelRef::Edge { body, edge }) = self.selection.first() else {
+            return;
+        };
+        let Some(b) = self.doc.bodies().get(body) else { return };
+        let loops = b.topo.edges[edge].sides.iter().map(|s| {
+            let on = |e: usize| b.topo.edges[e].sides.iter().any(|x| x.face == s.face);
+            let mut around = vec![edge];
+            let mut i = 0;
+            while i < around.len() {
+                let ends = b.topo.edges[around[i]].vertices;
+                let more = (0..b.topo.edges.len()).filter(|&e| {
+                    on(e) && !around.contains(&e) && b.topo.edges[e].vertices.iter().any(|v| ends.contains(v))
+                });
+                let more: Vec<usize> = more.collect();
+                around.extend(more);
+                i += 1;
+            }
+            around
+                .into_iter()
+                .map(|edge| ModelRef::Edge { body, edge })
+                .collect::<Vec<_>>()
+        });
+        let loops: Vec<_> = loops.collect();
+        let shown = loops.iter().position(|l| *l == self.selection);
+        if let Some(next) = loops.get(shown.map_or(0, |k| (k + 1) % loops.len())) {
+            self.selection = next.clone();
+        }
+    }
+
     pub fn selected_vertices(&self) -> Vec<VertexRef> {
         self.selection
             .iter()
