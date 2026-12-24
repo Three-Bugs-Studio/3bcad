@@ -15,7 +15,8 @@ pub fn suggestion(msg: &str) -> &'static str {
         "Edit the feature and pick the face or edge again; the one it used is gone."
     } else if has("boolean operation failed") {
         "Change a dimension slightly or turn off Merge result; truck could not intersect these faces."
-    } else if has("too large") || has("larger than the profile") || has("removes the whole body") {
+    } else if has("too large") || has("smaller size") || has("larger than the profile") || has("removes the whole body")
+    {
         "Use a smaller value."
     } else if has("Open contour") || has("Branching contour") || has("no closed profile") {
         "Edit the sketch and close the profile (or use a thin feature)."
