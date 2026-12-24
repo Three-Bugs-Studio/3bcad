@@ -246,7 +246,7 @@ fn welded(meshed: &Meshed) -> PrintMesh {
 const WELD: f64 = 1e-5;
 /// How far a vertex may lie off a triangle's edge and still split it (mm).
 const ON_EDGE: f64 = 1e-4;
-/// A three-sided hole flatter than this is truck's mistake, not an opening (mm).
+/// A hole narrower than this is truck's mistake, not an opening (mm).
 const SLIVER: f64 = 1e-2;
 
 /// Closes T-junctions: truck can triangulate a flat face without some points of the curve it
@@ -321,36 +321,52 @@ fn mend(m: &mut PrintMesh) {
     }
 }
 
-/// Adds or turns the flat triangles truck gets wrong where a point inside a face lies almost on its
-/// boundary; `open` are the open edges (triangle, from, to).
+/// Adds or turns the flat triangles truck gets wrong where points inside a face, or of its border,
+/// lie almost on a line; `open` are the open edges (triangle, from, to).
 fn fill_slivers(m: &mut PrintMesh, open: &[(usize, usize, usize)]) {
-    use crate::topology::{cross, norm, sub};
-    let edges: HashSet<(usize, usize)> = open.iter().map(|e| (e.1, e.2)).collect();
+    use crate::topology::{dot, norm, sub, unit};
     let mut next: std::collections::HashMap<usize, Vec<usize>> = Default::default();
     for &(_, a, b) in open {
         next.entry(a).or_default().push(b);
     }
     let mut filled = HashSet::new();
     for &(t, a, b) in open {
-        for &c in next.get(&b).into_iter().flatten() {
-            if filled.contains(&(a, b)) || !edges.contains(&(c, a)) {
-                continue;
+        // Once round the hole from its longest side a-b, if it is a hole of a few sides and flat.
+        let mut hole = vec![a, b];
+        while hole.len() < 9 {
+            let Some([c]) = next.get(&hole[hole.len() - 1]).map(Vec::as_slice) else {
+                break;
+            };
+            if *c == a {
+                break;
             }
-            let [pa, pb, pc] = [a, b, c].map(|v| m.vertices[v]);
-            let sides = [sub(pb, pa), sub(pc, pb), sub(pa, pc)];
-            let longest = sides.iter().map(|&s| norm(s)).fold(0.0, f64::max);
-            if norm(cross(sides[0], sides[1])) < SLIVER * longest {
-                // It can also be there the wrong way round, folded over the boundary.
-                let folded = [[a, b, c], [b, c, a], [c, a, b]];
-                if let Some(t) = m.triangles.iter_mut().find(|t| folded.contains(t)) {
-                    t.reverse();
-                } else {
-                    m.triangles.push([b, a, c]);
-                    m.face_of.push(m.face_of[t]);
-                }
-                filled.extend([(a, b), (b, c), (c, a)]);
+            hole.push(*c);
+        }
+        let along = unit(sub(m.vertices[b], m.vertices[a]));
+        let long = norm(sub(m.vertices[b], m.vertices[a]));
+        // The other corners lie beside a-b.
+        let flat = hole[2..].iter().all(|&c| {
+            let d = sub(m.vertices[c], m.vertices[a]);
+            let s = dot(d, along);
+            (0.0..=long).contains(&s) && dot(d, d) - s * s < SLIVER * SLIVER
+        });
+        let n = hole.len();
+        let closed = next.get(&hole[n - 1]).is_some_and(|v| v.contains(&a));
+        if n < 3 || !closed || !flat || filled.contains(&(a, b)) {
+            continue;
+        }
+        for k in 1..n - 1 {
+            // It can also be there the wrong way round, folded over the boundary.
+            let [a, b, c] = [a, hole[k], hole[k + 1]];
+            let folded = [[a, b, c], [b, c, a], [c, a, b]];
+            if let Some(t) = m.triangles.iter_mut().find(|t| folded.contains(t)) {
+                t.reverse();
+            } else {
+                m.triangles.push([b, a, c]);
+                m.face_of.push(m.face_of[t]);
             }
         }
+        filled.extend((0..n).map(|i| (hole[i], hole[(i + 1) % n])));
     }
 }
 
