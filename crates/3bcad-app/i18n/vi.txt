@@ -1359,6 +1359,12 @@ en: Direction 2 angle
 vi: Góc hướng 2
 en: Tangent propagation
 vi: Lan truyền tiếp tuyến
+en: Corner setbacks
+vi: Khoảng lùi ở góc
+en: Corner at {}
+vi: Góc tại {}
+en: Edge through {}
+vi: Cạnh qua {}
 en: Equal distance
 vi: Khoảng cách bằng nhau
 en: Flip direction
