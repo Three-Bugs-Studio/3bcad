@@ -68,7 +68,9 @@ size. The [bottle cap tutorial](../tutorials/bottle-cap.md) shows a complete exa
 
 - **Fillet**: rounds the selected edges, or every edge of the selected faces (2 mm to start with).
   **Tangent propagation** also rounds edges that continue a selected edge smoothly. Round edges, such as
-  a rod's end or a hole's rim, can be filleted too.
+  a rod's end or a hole's rim, can be filleted too, and so can spline edges and the edges where curved
+  faces cross. Where three or more rounded edges meet, the corner is rounded with them; open **Corner
+  setbacks** to stop an edge farther from its corner and make the patch there larger.
 - **Chamfer**: bevels the selected edges (1 mm to start with): **Equal distance**,
   **Distance-distance** or **Angle-distance**, and **Flip direction**.
 - **Variable Fillet**: select one straight edge; the radius runs from 1 to 3 mm along it. Add points with
