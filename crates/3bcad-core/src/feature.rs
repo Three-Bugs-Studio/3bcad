@@ -563,6 +563,13 @@ pub struct Setback {
     pub distance: f64,
 }
 
+/// An edge of a fillet with a radius of its own.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EdgeRadius {
+    pub edge: EdgeRef,
+    pub radius: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum FeatureKind {
     /// A sketch on a plane; `on` makes it follow a face or reference plane when the model changes.
@@ -581,6 +588,15 @@ pub enum FeatureKind {
         /// Where an edge stops before a corner it shares with other rounded edges.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         setbacks: Vec<Setback>,
+        /// Faces whose edges are all rounded, whatever they are after a rebuild.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<FaceRef>,
+        /// Features whose edges are all rounded: the ones they added to the body.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<FeatureId>,
+        /// The edges that do not have the common `radius`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        radii: Vec<EdgeRadius>,
     },
     Chamfer {
         edges: Vec<EdgeRef>,
@@ -802,6 +818,19 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Shared<T> {
 }
 
 impl FeatureKind {
+    /// A fillet of `edges` with one radius.
+    pub fn fillet(edges: Vec<EdgeRef>, radius: f64) -> FeatureKind {
+        FeatureKind::Fillet {
+            edges,
+            radius,
+            propagate: true,
+            setbacks: Vec::new(),
+            faces: Vec::new(),
+            features: Vec::new(),
+            radii: Vec::new(),
+        }
+    }
+
     /// Name prefix in the feature tree ("Boss-Extrude" + number).
     pub fn prefix(&self) -> &'static str {
         match self {
@@ -927,8 +956,18 @@ impl FeatureKind {
                     axis(a, &mut out);
                 }
             }
-            FeatureKind::Fillet { edges, setbacks, .. } => {
+            FeatureKind::Fillet {
+                edges,
+                setbacks,
+                faces,
+                features,
+                radii,
+                ..
+            } => {
                 edges.iter().for_each(|e| edge(e, &mut out));
+                faces.iter().for_each(|f| face(f, &mut out));
+                out.extend(features);
+                radii.iter().for_each(|r| edge(&r.edge, &mut out));
                 for s in setbacks {
                     vertex(&s.vertex, &mut out);
                     edge(&s.edge, &mut out);
