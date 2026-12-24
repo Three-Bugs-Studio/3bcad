@@ -154,7 +154,7 @@ pub struct Ends {
 }
 
 /// Knots, and the control points of every value column.
-type Interpolated = (Vec<f64>, Vec<Vec<[f64; 4]>>);
+pub(crate) type Interpolated = (Vec<f64>, Vec<Vec<[f64; 4]>>);
 
 /// B-spline through `values` at `params` (degree ≤ 3), optionally with end derivatives (applied to
 /// the first three coordinates, the weight is assumed constant there). Returns knots and control
@@ -236,6 +236,34 @@ fn interpolate(
         .ok_or_else(|| anyhow!("the sections cannot be interpolated"))?;
     let cps = (0..cols)
         .map(|c| (0..ncp).map(|i| std::array::from_fn(|d| sol[(i, c * 4 + d)])).collect())
+        .collect();
+    Ok((knots, cps))
+}
+
+/// Cubic B-spline through `values` at `params` (four or more) with free ends: its knots are the
+/// parameters but the second and the second to last ("not a knot"), so unlike [`interpolate`] it
+/// keeps converging however many stations it gets.
+pub(crate) fn through(params: &[f64], values: &[Vec<[f64; 4]>]) -> Result<Interpolated> {
+    let n = params.len();
+    ensure!(n >= 4, "a smooth curve needs at least four points");
+    let (t0, t1) = (params[0], params[n - 1]);
+    let t: Vec<f64> = params.iter().map(|v| (v - t0) / (t1 - t0)).collect();
+    let knots = [&[0.0; 4], &t[2..n - 2], &[1.0; 4]].concat();
+    let cols = values[0].len();
+    let mut a = DMatrix::<f64>::zeros(n, n);
+    for (k, &tk) in t.iter().enumerate() {
+        let span = find_span(&knots, 3, n, tk);
+        for (j, b) in basis(&knots, 3, span, tk).into_iter().enumerate() {
+            a[(k, span - 3 + j)] = b;
+        }
+    }
+    let rhs = DMatrix::from_fn(n, cols * 4, |k, c| values[k][c / 4][c % 4]);
+    let sol = a
+        .lu()
+        .solve(&rhs)
+        .ok_or_else(|| anyhow!("the sections cannot be interpolated"))?;
+    let cps = (0..cols)
+        .map(|c| (0..n).map(|i| std::array::from_fn(|d| sol[(i, c * 4 + d)])).collect())
         .collect();
     Ok((knots, cps))
 }
