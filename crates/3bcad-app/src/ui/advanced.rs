@@ -355,6 +355,14 @@ pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId,
             ed.length(ui, "Radius", radius, 0.001);
             ui.weak(tr("Rounds every edge where a face of set 1 meets a face of set 2."));
         }
+        FeatureKind::FullRound { a, center, b } => {
+            face_line(ed, ui, tr("First side face"), a, p);
+            face_line(ed, ui, tr("Center face"), center, p);
+            face_line(ed, ui, tr("Second side face"), b, p);
+            ui.weak(tr(
+                "Replaces the center face by a round tangent to all three. The radius follows from them.",
+            ));
+        }
         FeatureKind::Combine { op, main, tools } => {
             egui::ComboBox::from_id_salt("combine_op")
                 .selected_text(op.name())
@@ -1087,6 +1095,18 @@ pub(crate) fn shaping(app: &mut App, ui: &mut egui::Ui) {
                     radius: 2.0,
                 },
             );
+        }
+        if small(
+            ui,
+            "full_round",
+            "Full Round",
+            "Select a side face, the center face, then the other side face; a round takes the center's place",
+        ) {
+            let Ok([a, center, b]) = <[_; 3]>::try_from(app.selected_faces()) else {
+                app.status = tr("Full Round: select a side face, the center face and the other side face").into();
+                return;
+            };
+            create(app, FeatureKind::FullRound { a, center, b });
         }
     });
     stack(ui, |ui| {
