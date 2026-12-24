@@ -57,7 +57,8 @@ sequenceDiagram
    plane (`Prism`, optionally drafted) or turned about an axis (`Revolution`, built as exact NURBS because
    truck-shapeops cannot intersect truck's own revolved surfaces). `boolean.rs` adds, subtracts or
    intersects tools with bodies, isolating truck panics, checking volumes and retrying coplanar cases with
-   the tool grown by 1 µm. `edge_ops.rs` turns an edge into a fillet/chamfer tool, `offset.rs` offsets
+   the tool grown by 1 µm. `edge_ops.rs` turns an edge into a fillet/chamfer tool; `blend.rs`
+   builds the blends no tool can make (corners, spline edges) straight into the body. `offset.rs` offsets
    profiles (draft, thin walls, Shell), `topology.rs` lists faces/edges/vertices in the same order as the
    render mesh, and `mass.rs` integrates mass properties.
 4. **Naming** (`crates/3bcad-core/src/naming.rs`). Faces a tool creates are tagged (feature, pattern
