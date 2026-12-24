@@ -9,7 +9,7 @@
 //! closed without a boolean.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 use anyhow::{anyhow, bail, ensure, Result};
@@ -389,7 +389,7 @@ struct Body<'a> {
 /// Where a chain stops at a vertex: the curve across the blend and the stations it covers.
 struct Cap {
     /// From the contact on face A to the one on face B.
-    edge: Edge,
+    edges: Vec<Edge>,
     span: (f64, f64),
 }
 
@@ -850,6 +850,8 @@ struct Builder<'a> {
     trims: HashMap<EdgeID, [Option<Vertex>; 2]>,
     /// Edges to insert at a corner of a face, between two edges of its boundary.
     inserts: HashMap<(usize, EdgeID, EdgeID), Edge>,
+    /// Sides (chain, side) whose contact runs past the chain's end, where the face grows with it.
+    grown: HashSet<(usize, usize)>,
     /// Corner patches: the face, and an old face whose shell it belongs to.
     patches: Vec<(Face, usize)>,
 }
@@ -1052,6 +1054,7 @@ impl<'a> Builder<'a> {
             caps: HashMap::new(),
             trims: HashMap::new(),
             inserts: HashMap::new(),
+            grown: HashSet::new(),
             patches: Vec::new(),
         })
     }
@@ -1188,20 +1191,53 @@ impl<'a> Builder<'a> {
 
     /// The edge a blend's end cap runs along: exact when the cap lies in one section.
     fn cap(&self, c: usize, ends: [&(Vertex, f64); 2], station: impl Fn(f64) -> Result<f64>) -> Result<Cap> {
-        let chain = &self.chains[c];
-        let (ta, tb) = (ends[0].1, ends[1].1);
-        let ts: Vec<f64> = (0..=8).map(|i| station(i as f64 / 8.0)).collect::<Result<_>>()?;
-        let lo = ts.iter().copied().fold(ta.min(tb), f64::min);
-        let hi = ts.iter().copied().fold(ta.max(tb), f64::max);
-        let curve = if hi - lo < 1e-9 {
-            chain.section(&self.body, ta)?.piece.curve()
-        } else {
-            smooth(|s| Ok(chain.section(&self.body, station(s)?)?.piece.eval(s)))?
-        };
+        let (edge, span) = self.across(c, [&ends[0].0, &ends[1].0], (0.0, 1.0), station)?;
         Ok(Cap {
-            edge: Edge::new(&ends[0].0, &ends[1].0, curve),
-            span: (lo, hi),
+            edges: vec![edge],
+            span,
         })
+    }
+
+    /// The part of a cap from `s` = `part.0` to `part.1` across, and the stations it covers.
+    fn across(
+        &self,
+        c: usize,
+        ends: [&Vertex; 2],
+        part: (f64, f64),
+        station: impl Fn(f64) -> Result<f64>,
+    ) -> Result<(Edge, (f64, f64))> {
+        let chain = &self.chains[c];
+        let s = |f: f64| lerp(part.0, part.1, f);
+        let ts: Vec<f64> = (0..=8).map(|i| station(s(i as f64 / 8.0))).collect::<Result<_>>()?;
+        let lo = ts.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = ts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let curve = if hi - lo < 1e-9 && part == (0.0, 1.0) {
+            chain.section(&self.body, ts[0])?.piece.curve()
+        } else {
+            smooth(|f| Ok(chain.section(&self.body, station(s(f))?)?.piece.eval(s(f))))?
+        };
+        Ok((Edge::new(ends[0], ends[1], curve), (lo, hi)))
+    }
+
+    /// The station near `guess` at which the blend, `s` across, meets the face `wall`.
+    fn on_wall(&self, c: usize, wall: usize, uv0: [f64; 2], guess: f64, s: f64) -> Result<f64> {
+        let (chain, surf) = (&self.chains[c], &self.body.surfs[wall]);
+        let size = chain.treatment.size();
+        let p = chain.section(&self.body, guess)?.piece.eval(s);
+        let uv = surf.near(p, Some(uv0)).unwrap_or(uv0);
+        let h = surf.steps(uv, 1e-4 * size);
+        let f = |x: &[f64]| match chain.section(&self.body, x[0]) {
+            Ok(sec) => sub(sec.piece.eval(s), surf.at([x[1], x[2]])).to_vec(),
+            Err(_) => vec![f64::NAN; 3],
+        };
+        newton(vec![guess, uv[0], uv[1]], &[1e-4, h[0], h[1]], 1e-6 * (1.0 + size), f)
+            .map(|x| x[0])
+            .ok_or_else(|| {
+                anyhow!(
+                    "the blend at {} does not reach the face it ends on; try a smaller size",
+                    at(p)
+                )
+            })
     }
 
     fn close_joints(&mut self) -> Result<()> {
@@ -1227,7 +1263,7 @@ impl<'a> Builder<'a> {
                 }
                 let first = &self.caps[&(c, 0)];
                 let cap = Cap {
-                    edge: first.edge.clone(),
+                    edges: first.edges.clone(),
                     span: (first.span.0 + around, first.span.1 + around),
                 };
                 self.caps.insert((c, n), cap);
@@ -1328,27 +1364,14 @@ impl<'a> Builder<'a> {
             found.push((vertex, t));
         }
         let (ta, tb) = (found[0].1, found[1].1);
-        let chain = &self.chains[end.chain];
-        let surf = &self.body.surfs[wall];
-        let size = chain.treatment.size();
         let station = |s: f64| -> Result<f64> {
             if s <= 0.0 || s >= 1.0 {
                 return Ok(if s <= 0.0 { ta } else { tb });
             }
-            let guess = lerp(ta, tb, s);
-            let p = chain.section(&self.body, guess)?.piece.eval(s);
-            let uv = surf.near(p, Some(uv0)).unwrap_or(uv0);
-            let h = surf.steps(uv, 1e-4 * size);
-            let f = |x: &[f64]| match chain.section(&self.body, x[0]) {
-                Ok(sec) => sub(sec.piece.eval(s), surf.at([x[1], x[2]])).to_vec(),
-                Err(_) => vec![f64::NAN; 3],
-            };
-            newton(vec![guess, uv[0], uv[1]], &[1e-4, h[0], h[1]], 1e-6 * (1.0 + size), f)
-                .map(|x| x[0])
-                .ok_or_else(|| anyhow!("the blend at {here} does not reach the face it ends on; try a smaller size"))
+            self.on_wall(end.chain, wall, uv0, lerp(ta, tb, s), s)
         };
         let cap = self.cap(end.chain, [&found[0], &found[1]], station)?;
-        self.inserts.insert(key, cap.edge.clone());
+        self.inserts.insert(key, cap.edges[0].clone());
         self.caps.insert((end.chain, self.joint_of(end)), cap);
         Ok(())
     }
@@ -1394,25 +1417,65 @@ impl<'a> Builder<'a> {
         let (fi, fj) = (li.faces[1 - si], lj.faces[1 - sj]);
         let (ti, p) = self.meets(i.chain, inner[0], 1 - si, fi, third, v)?;
         let (tj, pj) = self.meets(j.chain, inner[1], 1 - sj, fj, third, v)?;
-        let size = self.chains[i.chain].treatment.size();
-        ensure!(
-            norm(sub(p, pj)) < 1e-5 * (1.0 + size),
-            "blends of different sizes meet at {here}: select the third edge there too, or use one size"
-        );
-        let (inside, outside) = (builder::vertex(pt(q)), builder::vertex(pt(p)));
-        self.trim(third, v, &outside)?;
-        for (e, s, t_in, t_out) in [(i, si, inner[0], ti), (j, sj, inner[1], tj)] {
-            self.put_contact(e, s, &inside, t_in);
-            self.put_contact(e, 1 - s, &outside, t_out);
+        let reach = |q: P3| norm(sub(q, p3(v.point())));
+        if reach(pj) > reach(p) {
+            return self.mitre_from(v, [j, i], [sj, si], third, [inner[1], inner[0]], q, [(tj, pj), (ti, p)]);
         }
-        // Points across blend i that also lie on blend j; `s` runs from i's side 0.
+        self.mitre_from(v, [i, j], [si, sj], third, inner, q, [(ti, p), (tj, pj)])
+    }
+
+    /// The mitre once its corners are known. Blend i reaches at least as far along the third edge as
+    /// blend j; when further, it runs on past j's contact and ends on the face beside j.
+    #[allow(clippy::too_many_arguments)]
+    fn mitre_from(
+        &mut self,
+        v: &Vertex,
+        [i, j]: [End; 2],
+        [si, sj]: [usize; 2],
+        third: EdgeID,
+        inner: [f64; 2],
+        q: P3,
+        [(ti, p), (tj, pj)]: [(f64, P3); 2],
+    ) -> Result<()> {
+        let here = at(p3(v.point()));
+        let size = self.chains[i.chain].treatment.size();
         let (ci, cj) = (&self.chains[i.chain], &self.chains[j.chain]);
+        let (inside, outside) = (builder::vertex(pt(q)), builder::vertex(pt(p)));
+        // Where j's outer contact meets blend i: the stations on both, how far across i, the vertex.
+        let level = norm(sub(p, pj)) < 1e-5 * (1.0 + size);
+        let (wi, wj, sw, turn) = if level {
+            (ti, tj, 1.0 - si as f64, outside.clone())
+        } else {
+            let sec = ci.section(&self.body, ti)?;
+            let dir = cj.path(tj).1;
+            let aside = |s: f64| {
+                let d = sub(sec.piece.eval(s), pj);
+                (norm(along(d, dir, -dot(d, dir))), dot(d, dir))
+            };
+            let s0 = (1..64)
+                .map(|k| k as f64 / 64.0)
+                .min_by(|a, b| aside(*a).0.total_cmp(&aside(*b).0))
+                .expect("not empty");
+            let f = |x: &[f64]| match (ci.section(&self.body, x[0]), cj.section(&self.body, x[1])) {
+                (Ok(a), Ok(b)) => sub(a.piece.eval(x[2]), b.end(1 - sj)).to_vec(),
+                _ => vec![f64::NAN; 3],
+            };
+            let x0 = vec![ti, tj + aside(s0).1, s0];
+            let x = newton(x0, &[1e-4, 1e-4, 1e-4], 1e-6 * (1.0 + size), f)
+                .filter(|x| x[2] > 0.0 && x[2] < 1.0)
+                .ok_or_else(|| {
+                    anyhow!("the blends of different sizes at {here} do not meet; select the third edge there too")
+                })?;
+            let w = cj.section(&self.body, x[1])?.end(1 - sj);
+            (x[0], x[1], x[2], builder::vertex(pt(w)))
+        };
+        // Points across blend i that also lie on blend j; `s` runs from i's side 0.
         let pair = |s: f64| -> Result<[f64; 3]> {
             // Fraction from the inner contact to the outer one.
-            let f = if si == 0 { s } else { 1.0 - s };
+            let f = (s - si as f64) / (sw - si as f64);
             let x0 = vec![
-                lerp(inner[0], ti, f),
-                lerp(inner[1], tj, f),
+                lerp(inner[0], wi, f),
+                lerp(inner[1], wj, f),
                 if sj == 0 { f } else { 1.0 - f },
             ];
             if f <= 1e-9 || f >= 1.0 - 1e-9 {
@@ -1426,18 +1489,63 @@ impl<'a> Builder<'a> {
                 .map(|x| [x[0], x[1], x[2]])
                 .ok_or_else(|| anyhow!("the blends meeting at {here} do not cross"))
         };
-        let ends = |e: End| [0, 1].map(|s| self.contacts[&(e.chain, s, self.joint_of(e))].clone());
-        let (a, b) = (ends(i), ends(j));
-        let cap = self.cap(i.chain, [&a[0], &a[1]], |s| Ok(pair(s)?[0]))?;
+        // From i's inner contact outwards.
+        let (edge, mut span) = self.across(i.chain, [&inside, &turn], (si as f64, sw), |s| Ok(pair(s)?[0]))?;
         // Blend j ends on the same curve.
-        let ts: Vec<f64> = (0..=8).map(|k| Ok(pair(k as f64 / 8.0)?[1])).collect::<Result<_>>()?;
-        let span = (
-            ts.iter().copied().fold(b[0].1.min(b[1].1), f64::min),
-            ts.iter().copied().fold(b[0].1.max(b[1].1), f64::max),
+        let ts: Vec<f64> = (0..=8)
+            .map(|k| Ok(pair(lerp(si as f64, sw, k as f64 / 8.0))?[1]))
+            .collect::<Result<_>>()?;
+        let span_j = (
+            ts.iter().copied().fold(f64::INFINITY, f64::min),
+            ts.iter().copied().fold(f64::NEG_INFINITY, f64::max),
         );
-        let edge = if si == sj { cap.edge.clone() } else { cap.edge.inverse() };
-        self.caps.insert((i.chain, self.joint_of(i)), cap);
-        self.caps.insert((j.chain, self.joint_of(j)), Cap { edge, span });
+        let mut edges = vec![edge.clone()];
+        let wall = self.end_link(j).faces[1 - sj];
+        if !level {
+            let uv0 = self.body.surfs[wall]
+                .near(p, None)
+                .ok_or_else(|| anyhow!("the blend cannot end at {here}"))?;
+            let out = 1.0 - si as f64;
+            let station = |s: f64| match (s - sw) / (out - sw) {
+                f if f <= 1e-9 => Ok(wi),
+                f if f >= 1.0 - 1e-9 => Ok(ti),
+                f => self.on_wall(i.chain, wall, uv0, lerp(wi, ti, f), s),
+            };
+            let (rest, more) = self.across(i.chain, [&turn, &outside], (sw, out), station)?;
+            span = (span.0.min(more.0), span.1.max(more.1));
+            edges.push(rest);
+        }
+        let from_a = |s: usize, edges: Vec<Edge>| -> Vec<Edge> {
+            if s == 0 {
+                edges
+            } else {
+                edges.iter().rev().map(|e| e.inverse()).collect()
+            }
+        };
+        let (cap_i, cap_j) = (from_a(si, edges.clone()), from_a(sj, vec![edge]));
+        if !level {
+            let ej = self.end_link(j).edge.id();
+            let w = self
+                .wedge(v, wall, ej, third)
+                .ok_or_else(|| anyhow!("the blends cannot meet at {here}"))?;
+            let key = (wall, w.a, w.b);
+            self.inserts.insert(key, edges[1].clone());
+            self.grown.insert((j.chain, 1 - sj));
+        }
+        self.trim(third, v, &outside)?;
+        for (e, s, t_in, t_out, end) in [(i, si, inner[0], ti, &outside), (j, sj, inner[1], wj, &turn)] {
+            self.put_contact(e, s, &inside, t_in);
+            self.put_contact(e, 1 - s, end, t_out);
+        }
+        self.caps
+            .insert((i.chain, self.joint_of(i)), Cap { edges: cap_i, span });
+        self.caps.insert(
+            (j.chain, self.joint_of(j)),
+            Cap {
+                edges: cap_j,
+                span: span_j,
+            },
+        );
         Ok(())
     }
 
@@ -1590,7 +1698,7 @@ impl<'a> Builder<'a> {
             self.caps.insert(
                 (e.chain, j),
                 Cap {
-                    edge,
+                    edges: vec![edge],
                     span: (t[k], t[k]),
                 },
             );
@@ -1716,18 +1824,21 @@ impl<'a> Builder<'a> {
                         t1 - t0 > 1e-6,
                         "the size is too large: nothing is left of the edge at {p}"
                     );
-                    self.on_face(chain, side, *t0, *t1)?;
+                    let (mut a, mut b) = (*t0, *t1);
+                    if self.grown.contains(&(c, side)) {
+                        (a, b) = (a.max(0.0), b.min(chain.length()));
+                    }
+                    self.on_face(chain, side, a, b)?;
                     let e = Edge::new(v0, v1, net.rail(side, *t0, *t1));
                     rails.insert((link.edge.id(), link.faces[side]), (e.clone(), side == 0));
                     rail.push(e);
                 }
-                let wire: Wire = vec![
-                    rail[0].inverse(),
-                    cap0.edge.clone(),
-                    rail[1].clone(),
-                    cap1.edge.inverse(),
-                ]
-                .into();
+                let wire: Wire = [rail[0].inverse()]
+                    .into_iter()
+                    .chain(cap0.edges.iter().cloned())
+                    .chain([rail[1].clone()])
+                    .chain(cap1.edges.iter().rev().map(|e| e.inverse()))
+                    .collect();
                 let mid = 0.5 * (cap0.span.0 + cap1.span.1);
                 let out = chain.normal(&self.body, mid, 0.5)?;
                 blends.push((oriented(vec![wire], net.surface(), |_| out)?, link.faces[0]));
@@ -2252,6 +2363,43 @@ mod tests {
         let back = blend(&s, &topo, &p).unwrap();
         watertight(&back.solid);
         assert!((vol(&back.solid) - v).abs() > 0.5, "{} vs {v}", vol(&back.solid));
+    }
+
+    /// How far a fillet of radius r reaches at height z above (or below) the face it starts on.
+    fn width(r: f64, z: f64) -> f64 {
+        r - (r * r - (r - z).powi(2)).max(0.0).sqrt()
+    }
+
+    /// What the two blends at a corner share, by thin slices.
+    fn shared(r1: f64, r2: f64) -> f64 {
+        let (n, h) = (20000, r1.min(r2));
+        (0..n)
+            .map(|i| (i as f64 + 0.5) * h / n as f64)
+            .map(|z| width(r1, z) * width(r2, z) * h / n as f64)
+            .sum()
+    }
+
+    #[test]
+    fn different_sizes_meet_at_a_sharp_third_edge() {
+        let area = |r: f64| (1.0 - PI / 4.0) * r * r;
+        let s = cuboid(30.0, 20.0, 10.0);
+        let topo = analyze(&s, 0.01);
+        for (r1, r2) in [(5.0, 2.0), (2.0, 5.0), (3.0, 2.9), (8.0, 0.5), (1.0, 6.0)] {
+            // The rim of the top: r1 along x, r2 along y.
+            let p = picks(&topo, |e| {
+                let along_x = on(&topo, e, |p| p[1].abs() < 1e-9 || (p[1] - 20.0).abs() < 1e-9);
+                let top = on(&topo, e, |p| (p[2] - 10.0).abs() < 1e-9);
+                top.then_some(Treatment::Fillet {
+                    radius: if along_x { r1 } else { r2 },
+                })
+            });
+            assert_eq!(p.len(), 4);
+            let out = blend(&s, &topo, &p).unwrap();
+            watertight(&out.solid);
+            let cut = 2.0 * (30.0 * area(r1) + 20.0 * area(r2)) - 4.0 * shared(r1, r2);
+            let fine = mass_properties(&[print_mesh(&out.solid, 0.0002)]).volume;
+            close(fine, 6000.0 - cut, 0.1);
+        }
     }
 
     #[test]
