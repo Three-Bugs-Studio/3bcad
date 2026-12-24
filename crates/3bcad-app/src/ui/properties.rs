@@ -282,6 +282,34 @@ pub(crate) fn refs_line(ed: &mut Ed, ui: &mut egui::Ui, what: &str, n: usize, av
     take
 }
 
+/// How far from each corner of a fillet the rounding of each edge stops (0: as near as it fits).
+fn setbacks_editor(ed: &mut Ed, ui: &mut egui::Ui, corners: &[Corner], setbacks: &mut Vec<Setback>) {
+    let place = |p: [f64; 3]| p.map(|v| units().length(v)).join(", ");
+    egui::CollapsingHeader::new(tr("Corner setbacks"))
+        .id_salt("setbacks")
+        .show(ui, |ui| {
+            for c in corners {
+                ui.strong(trf("Corner at {}", &[&place(c.at)]));
+                for (edge, mid) in &c.edges {
+                    let mine = |s: &Setback| s.vertex == c.vertex && s.edge == *edge;
+                    let was = setbacks.iter().find(|s| mine(s)).map_or(0.0, |s| s.distance);
+                    let mut distance = was;
+                    ed.length(ui, &trf("Edge through {}", &[&place(*mid)]), &mut distance, 0.0);
+                    if distance != was {
+                        setbacks.retain(|s| !mine(s));
+                        if distance > 0.0 {
+                            setbacks.push(Setback {
+                                vertex: c.vertex.clone(),
+                                edge: edge.clone(),
+                                distance,
+                            });
+                        }
+                    }
+                }
+            }
+        });
+}
+
 fn parse_list(s: &str) -> Vec<Vec<usize>> {
     s.split(';')
         .filter_map(|part| {
@@ -494,11 +522,15 @@ fn feature_panel(app: &mut App, ctx: &egui::Context) {
                         edges,
                         radius,
                         propagate,
+                        setbacks,
                     } => {
                         ed.length(ui, "Radius", radius, 0.001);
                         ed.check(ui, propagate, "Tangent propagation");
                         if refs_line(&mut ed, ui, "edges", edges.len(), !p.edges.is_empty()) {
                             *edges = p.edges.clone();
+                        }
+                        if let Some(corners) = app.doc.built().corners.get(&id).filter(|c| !c.is_empty()) {
+                            setbacks_editor(&mut ed, ui, corners, setbacks);
                         }
                     }
                     FeatureKind::Chamfer {
