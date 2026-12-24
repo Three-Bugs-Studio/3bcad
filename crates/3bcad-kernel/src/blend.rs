@@ -1977,18 +1977,48 @@ fn fill(points: &[(P3, P3)], up: P3) -> Result<Field> {
 /// Four-sided faces covering the inside of `rim` (an even number of edges, in order), following
 /// `field` inside and the rim's own curves exactly at the border.
 fn patches(rim: &[Edge], field: &Field, up: P3) -> Result<Vec<Face>> {
-    const K: usize = 16;
-    let step = |i: usize| i as f64 / K as f64;
-    let params: Vec<f64> = (0..=K).map(step).collect();
+    // The border of the patch has to be as near its edges as the mesher welds points.
+    let fits = |k: usize| -> Result<bool> {
+        let at = |e: &Edge, t: f64| {
+            let c = e.oriented_curve();
+            let (a, b) = c.range_tuple();
+            p3(c.subs(lerp(a, b, t)))
+        };
+        for e in rim {
+            let params: Vec<f64> = (0..=k).map(|i| i as f64 / k as f64).collect();
+            let points: Vec<_> = params
+                .iter()
+                .map(|&t| at(e, t))
+                .map(|p| vec![[p[0], p[1], p[2], 1.0]])
+                .collect();
+            let (knots, mut cols) = through(&params, &points)?;
+            let cps = cols.remove(0);
+            let c = Piece { cps, knots }.curve();
+            let miss = |i: usize| {
+                let t = (i as f64 + 0.5) / k as f64;
+                norm(sub(p3(c.subs(t)), at(e, t)))
+            };
+            if (0..k).any(|i| miss(i) > 2e-6) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let mut k = 16;
+    while k < 128 && !fits(k)? {
+        k *= 2;
+    }
+    let step = |i: usize| i as f64 / k as f64;
+    let params: Vec<f64> = (0..=k).map(step).collect();
     let sides: Vec<Vec<P3>> = rim
         .iter()
         .map(|e| {
             let c = e.oriented_curve();
             let (a, b) = c.range_tuple();
-            (0..=K).map(|i| field.flat(p3(c.subs(lerp(a, b, step(i)))))).collect()
+            (0..=k).map(|i| field.flat(p3(c.subs(lerp(a, b, step(i)))))).collect()
         })
         .collect();
-    let all: Vec<P3> = sides.iter().flat_map(|s| s[..K].to_vec()).collect();
+    let all: Vec<P3> = sides.iter().flat_map(|s| s[..k].to_vec()).collect();
     let mid = [0, 1].map(|i| all.iter().map(|p| p[i]).sum::<f64>() / all.len() as f64);
     let middle = [mid[0], mid[1], (field.height)(mid[0], mid[1])];
     let center = builder::vertex(pt(field.space(middle)));
@@ -2000,8 +2030,8 @@ fn patches(rim: &[Edge], field: &Field, up: P3) -> Result<Vec<Face>> {
     // From every second corner of the rim to the middle.
     let n = rim.len() / 2;
     let spokes: Vec<(Vec<P3>, Edge)> = (0..n)
-        .map(|k| {
-            let p = sides[2 * k][0];
+        .map(|n| {
+            let p = sides[2 * n][0];
             let d = p[2] - (field.height)(p[0], p[1]);
             let line: Vec<P3> = params
                 .iter()
@@ -2017,28 +2047,28 @@ fn patches(rim: &[Edge], field: &Field, up: P3) -> Result<Vec<Face>> {
                 knots,
             }
             .curve();
-            Ok((line, Edge::new(rim[2 * k].front(), &center, curve)))
+            Ok((line, Edge::new(rim[2 * n].front(), &center, curve)))
         })
         .collect::<Result<_>>()?;
     (0..n)
-        .map(|k| {
+        .map(|m| {
             // u runs along the first side and back along the next spoke; v along this spoke and the
             // second side.
-            let (left, right) = (&spokes[k], &spokes[(k + 1) % n]);
-            let (bottom, side) = (&sides[2 * k], &sides[2 * k + 1]);
+            let (left, right) = (&spokes[m], &spokes[(m + 1) % n]);
+            let (bottom, side) = (&sides[2 * m], &sides[2 * m + 1]);
             let top: Vec<P3> = right.0.iter().rev().copied().collect();
             let coons = |i: usize, j: usize, get: &dyn Fn(P3) -> f64| {
                 let (u, v) = (step(i), step(j));
                 lerp(get(bottom[i]), get(top[i]), v) + lerp(get(left.0[j]), get(side[j]), u)
                     - lerp(
-                        lerp(get(bottom[0]), get(bottom[K]), u),
-                        lerp(get(top[0]), get(top[K]), u),
+                        lerp(get(bottom[0]), get(bottom[k]), u),
+                        lerp(get(top[0]), get(top[k]), u),
                         v,
                     )
             };
-            let grid: Vec<Vec<P3>> = (0..=K)
+            let grid: Vec<Vec<P3>> = (0..=k)
                 .map(|i| {
-                    (0..=K)
+                    (0..=k)
                         .map(|j| {
                             let (x, y) = (coons(i, j, &|p| p[0]), coons(i, j, &|p| p[1]));
                             // The field misses the border by a hair: spread that over the inside.
@@ -2048,10 +2078,14 @@ fn patches(rim: &[Edge], field: &Field, up: P3) -> Result<Vec<Face>> {
                         .collect()
                 })
                 .collect();
-            for i in 0..K {
-                for j in 0..K {
+            for i in 0..k {
+                for j in 0..k {
                     let (a, b) = (sub(grid[i + 1][j], grid[i][j]), sub(grid[i][j + 1], grid[i][j]));
-                    ensure!(dot(cross(a, b), up) > 0.0, "its patch folds over itself");
+                    // Where the border goes on smoothly past a corner, the cell there is flat.
+                    ensure!(
+                        dot(cross(a, b), up) > -0.01 * norm(a) * norm(b),
+                        "its patch folds over itself"
+                    );
                 }
             }
             // Along u first, then the control points along v.
@@ -2063,8 +2097,8 @@ fn patches(rim: &[Edge], field: &Field, up: P3) -> Result<Vec<Face>> {
                 .collect();
             let surface = Surface::BSplineSurface(BSplineSurface::new((KnotVec::from(us), KnotVec::from(vs)), rows));
             let wire: Wire = vec![
-                rim[2 * k].clone(),
-                rim[2 * k + 1].clone(),
+                rim[2 * m].clone(),
+                rim[2 * m + 1].clone(),
                 right.1.clone(),
                 left.1.inverse(),
             ]
@@ -2111,7 +2145,11 @@ mod tests {
 
     /// Closed, not empty, and every triangle of it on a face that was meshed.
     fn watertight(s: &Solid) {
-        let m = print_mesh(s, 0.01);
+        watertight_within(s, 0.01);
+    }
+
+    fn watertight_within(s: &Solid, tol: f64) {
+        let m = print_mesh(s, tol);
         let mut open: HashMap<(usize, usize), i32> = HashMap::new();
         for t in &m.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -2214,6 +2252,14 @@ mod tests {
         let back = blend(&s, &topo, &p).unwrap();
         watertight(&back.solid);
         assert!((vol(&back.solid) - v).abs() > 0.5, "{} vs {v}", vol(&back.solid));
+    }
+
+    #[test]
+    fn one_larger_edge_at_a_corner_closes_in_a_fine_mesh() {
+        let s = cuboid(30.0, 20.0, 10.0);
+        let topo = analyze(&s, 0.01);
+        let p = picks(&topo, |e| fillet(if e == 0 { 3.0 } else { 2.0 }));
+        watertight_within(&blend(&s, &topo, &p).unwrap().solid, 0.002);
     }
 
     #[test]
