@@ -165,13 +165,7 @@ fn tutorial_phone_stand() {
         y_edge(&doc, 5.0, 18.0),
     ];
     doc.edit(|h| {
-        h.add(FeatureKind::Fillet {
-            edges: vec![corner],
-            radius: 3.0,
-            propagate: true,
-            setbacks: Vec::new(),
-        })
-        .unwrap();
+        h.add(FeatureKind::fillet(vec![corner], 3.0)).unwrap();
         h.add(FeatureKind::Chamfer {
             edges,
             kind: ChamferKind::EqualDistance,
