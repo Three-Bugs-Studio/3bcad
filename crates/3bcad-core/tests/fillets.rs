@@ -57,12 +57,7 @@ fn edges(doc: &PartDocument, pick: impl Fn(&threebcad_kernel::topology::TopoEdge
 }
 
 fn fillet(edges: Vec<EdgeRef>, radius: f64) -> FeatureKind {
-    FeatureKind::Fillet {
-        edges,
-        radius,
-        propagate: true,
-        setbacks: Vec::new(),
-    }
+    FeatureKind::fillet(edges, radius)
 }
 
 /// Volume of a box with every edge and corner rounded.
@@ -239,4 +234,236 @@ fn a_bend_tighter_than_the_radius_is_refused() {
         error.contains("too large") && error.contains("bends more tightly"),
         "{error}"
     );
+}
+
+/// What rounding `length` of a square edge by `r` takes away.
+fn off(r: f64, length: f64) -> f64 {
+    (1.0 - PI / 4.0) * r * r * length
+}
+
+fn near(a: f64, b: f64) {
+    // The mesh is up to 0.002 mm inside the curves.
+    assert!((a - b).abs() < 0.4, "{a} instead of {b}");
+}
+
+fn round(faces: Vec<FaceRef>, features: Vec<FeatureId>, radius: f64) -> FeatureKind {
+    let mut kind = fillet(Vec::new(), radius);
+    if let FeatureKind::Fillet {
+        faces: f, features: g, ..
+    } = &mut kind
+    {
+        (*f, *g) = (faces, features);
+    }
+    kind
+}
+
+fn rect(x: [f64; 2], y: [f64; 2]) -> Sketch {
+    polygon(&[[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]])
+}
+
+/// A 40 x 30 x 5 plate with a 12 x 10 x 8 block on it and a 6 mm hole through the plate.
+fn plate() -> (PartDocument, [FeatureId; 3]) {
+    let (mut doc, base) = part(rect([0.0, 40.0], [0.0, 30.0]), 5.0);
+    let [block, hole] = doc.edit(|h| {
+        let mut top = Plane::TOP;
+        top.origin[2] = 5.0;
+        let s = h.add_sketch(rect([5.0, 17.0], [10.0, 20.0]), top);
+        let block = h.add(FeatureKind::Extrude(Extrude::boss(s, 8.0))).unwrap();
+        let mut c = Sketch::default();
+        let m = c.add_point(30.0, 15.0);
+        c.add_circle(m, 3.0);
+        let s = h.add_sketch(c, Plane::TOP);
+        let mut cut = Extrude::cut(s, 5.0);
+        cut.end = End::ThroughAll;
+        cut.reverse = true;
+        [block, h.add(FeatureKind::Extrude(cut)).unwrap()]
+    });
+    (doc, [base, block, hole])
+}
+
+#[test]
+fn a_selected_face_rounds_all_its_edges_after_a_change_too() {
+    let (mut doc, boss) = block();
+    let topo = doc.bodies()[0].topo.clone();
+    let up = |f: &threebcad_kernel::topology::TopoFace| f.plane.is_some_and(|p| p.normal()[2] > 0.5);
+    let top = topo.faces.iter().position(up).unwrap();
+    let top = doc.face_ref(0, top).unwrap();
+    let f = doc.edit(|h| h.add(round(vec![top], Vec::new(), 2.0)).unwrap());
+    assert_eq!(doc.built().rounded[&f].len(), 4);
+    // As with the same edges picked one by one.
+    let by_face = volume(&doc);
+    let (mut other, _) = block();
+    let rim = edges(&other, |e| e.mid[2] > 9.9);
+    other.edit(|h| h.add(fillet(rim, 2.0)).unwrap());
+    near(by_face, volume(&other));
+    // An L instead of the rectangle: the face has six edges now, all rounded.
+    doc.edit(|h| {
+        let FeatureKind::Extrude(e) = &h.get(boss).unwrap().kind else {
+            unreachable!()
+        };
+        let s = e.sketch;
+        if let Some(FeatureKind::Sketch { sketch, .. }) = h.get_mut(s).map(|f| &mut f.kind) {
+            *sketch = polygon(&[
+                [0.0, 0.0],
+                [30.0, 0.0],
+                [30.0, 10.0],
+                [15.0, 10.0],
+                [15.0, 20.0],
+                [0.0, 20.0],
+            ]);
+        }
+    });
+    volume(&doc);
+    assert_eq!(doc.built().rounded[&f].len(), 6);
+}
+
+#[test]
+fn a_selected_feature_rounds_the_edges_it_made() {
+    // The hole made its two rims.
+    let (mut doc, [_, _, hole]) = plate();
+    let sharp = volume(&doc);
+    let f = doc.edit(|h| h.add(round(Vec::new(), vec![hole], 1.0)).unwrap());
+    // Pappus: the section off the corner of the rim, at its centroid's radius.
+    let section = 1.0 - PI / 4.0;
+    let c = (0.5 - (PI / 4.0 - 1.0 / 3.0)) / section;
+    near(sharp - volume(&doc), 2.0 * section * 2.0 * PI * (3.0 + c));
+    // The feature is a parent of the fillet.
+    assert!(doc.history().get(f).unwrap().kind.references().contains(&hole));
+
+    // The block: its four corners, its top and where it meets the plate, but not the plate's edges.
+    let (mut doc, [_, block, _]) = plate();
+    let f = doc.edit(|h| h.add(round(Vec::new(), vec![block], 1.0)).unwrap());
+    volume(&doc);
+    let edges = &doc.built().rounded[&f];
+    assert_eq!(edges.len(), 12);
+    assert!(edges.iter().all(|e| e.1[0] < 17.1 && e.1[2] > 4.9), "{edges:?}");
+}
+
+#[test]
+fn edges_with_their_own_radius() {
+    let (mut doc, _) = block();
+    let sharp = volume(&doc);
+    let upright = edges(&doc, |e| (e.mid[2] - 5.0).abs() < 0.1);
+    let mut kind = fillet(upright.clone(), 2.0);
+    if let FeatureKind::Fillet { radii, .. } = &mut kind {
+        for (edge, radius) in [(&upright[1], 4.0), (&upright[2], 1.0)] {
+            let edge = edge.clone();
+            radii.push(EdgeRadius { edge, radius });
+        }
+    }
+    let f = doc.edit(|h| h.add(kind).unwrap());
+    near(sharp - volume(&doc), off(2.0, 20.0) + off(4.0, 10.0) + off(1.0, 10.0));
+    let again = PartDocument::from_json(&doc.to_json()).unwrap();
+    near(volume(&again), volume(&doc));
+    // An equation can drive them.
+    let name = format!("D2@{}", doc.history().get(f).unwrap().name);
+    doc.edit(|h| h.set_equations(vec![Equation::new(&name, "1.5 * 2")]));
+    near(sharp - volume(&doc), off(2.0, 20.0) + off(3.0, 10.0) + off(1.0, 10.0));
+}
+
+#[test]
+fn mixed_radii_meet_at_a_corner() {
+    let (mut doc, _) = block();
+    let all = edges(&doc, |_| true);
+    let mut kind = fillet(all.clone(), 2.0);
+    if let FeatureKind::Fillet { radii, .. } = &mut kind {
+        let edge = all[0].clone();
+        radii.push(EdgeRadius { edge, radius: 3.0 });
+    }
+    doc.edit(|h| h.add(kind).unwrap());
+    let mixed = volume(&doc);
+    let (mut same, _) = block();
+    same.edit(|h| h.add(fillet(all, 2.0)).unwrap());
+    assert!(mixed < volume(&same) - 5.0, "{mixed}");
+}
+
+#[test]
+fn an_own_radius_goes_on_along_a_smooth_edge() {
+    // A slot shape: two lines and two arcs run into each other all round the top.
+    let mut s = Sketch::default();
+    let p: Vec<_> = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]
+        .iter()
+        .map(|p| s.add_point(p[0], p[1]))
+        .collect();
+    let (a, b) = (s.add_point(20.0, 5.0), s.add_point(0.0, 5.0));
+    s.add_line(p[0], p[1]);
+    s.add_arc(a, p[1], p[2]);
+    s.add_line(p[2], p[3]);
+    s.add_arc(b, p[3], p[0]);
+    let (mut doc, _) = part(s, 6.0);
+    let top = edges(&doc, |e| e.mid[2] > 5.9);
+    let volume_of = |doc: &mut PartDocument, radius: f64, own: Option<f64>| {
+        let mut kind = fillet(top.clone(), radius);
+        if let (FeatureKind::Fillet { radii, .. }, Some(radius)) = (&mut kind, own) {
+            let edge = top[0].clone();
+            radii.push(EdgeRadius { edge, radius });
+        }
+        let f = doc.edit(|h| h.add(kind).unwrap());
+        let v = volume(doc);
+        doc.edit(|h| h.remove(f));
+        v
+    };
+    let whole = volume_of(&mut doc, 2.0, None);
+    near(volume_of(&mut doc, 1.0, Some(2.0)), whole);
+}
+
+#[test]
+fn one_larger_edge_round_the_foot_of_a_block() {
+    let (mut doc, _) = part(rect([0.0, 40.0], [0.0, 40.0]), 6.0);
+    doc.edit(|h| {
+        let top = Plane {
+            origin: [0.0, 0.0, 6.0],
+            ..Plane::TOP
+        };
+        let s = h.add_sketch(rect([10.0, 30.0], [10.0, 30.0]), top);
+        h.add(FeatureKind::Extrude(Extrude::boss(s, 12.0))).unwrap();
+    });
+    let foot = edges(&doc, |e| {
+        (e.mid[2] - 6.0).abs() < 0.01 && e.mid[0] > 9.0 && e.mid[0] < 31.0 && e.mid[1] > 9.0 && e.mid[1] < 31.0
+    });
+    assert_eq!(foot.len(), 4);
+    let before = volume(&doc);
+    let mut kind = fillet(foot.clone(), 2.0);
+    if let FeatureKind::Fillet { radii, .. } = &mut kind {
+        let edge = foot[0].clone();
+        radii.push(EdgeRadius { edge, radius: 5.0 });
+    }
+    doc.edit(|h| h.add(kind).unwrap());
+    // At a corner outside the block each slice gains a rectangle: one blend's reach by the other's.
+    let reach = |r: f64, z: f64| r - (r * r - (r - z) * (r - z)).max(0.0).sqrt();
+    let corner = |r: f64| {
+        (0..2000)
+            .map(|i| (i as f64 + 0.5) / 1000.0)
+            .map(|z| reach(r, z) * reach(2.0, z) / 1000.0)
+            .sum::<f64>()
+    };
+    let gained = 3.0 * off(2.0, 20.0) + off(5.0, 20.0) + 2.0 * corner(2.0) + 2.0 * corner(5.0);
+    near(volume(&doc) - before, gained);
+}
+
+#[test]
+fn an_own_radius_covers_the_whole_rim_of_a_hole() {
+    // The rim is a few arcs; any of them can carry the radius.
+    let rim = |doc: &PartDocument| {
+        edges(doc, |e| {
+            matches!(e.curve, EdgeCurve::Circle { radius, .. } if (radius - 3.0).abs() < 0.01) && e.mid[2] > 4.9
+        })
+    };
+    let with = |own: Option<usize>, radius: f64| {
+        let (mut doc, _) = plate();
+        let arcs = rim(&doc);
+        assert!(arcs.len() > 1);
+        let edge = own.map(|i| arcs[i].clone());
+        let mut kind = fillet(arcs, radius);
+        if let FeatureKind::Fillet { radii, .. } = &mut kind {
+            radii.extend(edge.map(|edge| EdgeRadius { edge, radius: 2.0 }));
+        }
+        doc.edit(|h| h.add(kind).unwrap());
+        volume(&doc)
+    };
+    let want = with(None, 2.0);
+    for i in 0..rim(&plate().0).len() {
+        near(with(Some(i), 1.0), want);
+    }
+    assert!((with(None, 1.0) - want).abs() > 5.0);
 }
