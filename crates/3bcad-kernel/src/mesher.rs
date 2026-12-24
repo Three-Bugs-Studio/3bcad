@@ -246,6 +246,8 @@ fn welded(meshed: &Meshed) -> PrintMesh {
 const WELD: f64 = 1e-5;
 /// How far a vertex may lie off a triangle's edge and still split it (mm).
 const ON_EDGE: f64 = 1e-4;
+/// A three-sided hole flatter than this is truck's mistake, not an opening (mm).
+const SLIVER: f64 = 1e-2;
 
 /// Closes T-junctions: truck can triangulate a flat face without some points of the curve it
 /// shares with a curved face (the seam of a round boss or hole sketched on a face), so the
@@ -274,7 +276,7 @@ fn mend(m: &mut PrintMesh) {
         rim.dedup();
         rim.sort_by(|&i, &j| m.vertices[i][0].total_cmp(&m.vertices[j][0]));
         let mut split = HashSet::new();
-        for (t, a, b) in open {
+        for &(t, a, b) in &open {
             if split.contains(&t) {
                 continue;
             }
@@ -313,7 +315,41 @@ fn mend(m: &mut PrintMesh) {
             split.insert(t);
         }
         if split.is_empty() {
+            fill_slivers(m, &open);
             return;
+        }
+    }
+}
+
+/// Adds or turns the flat triangles truck gets wrong where a point inside a face lies almost on its
+/// boundary; `open` are the open edges (triangle, from, to).
+fn fill_slivers(m: &mut PrintMesh, open: &[(usize, usize, usize)]) {
+    use crate::topology::{cross, norm, sub};
+    let edges: HashSet<(usize, usize)> = open.iter().map(|e| (e.1, e.2)).collect();
+    let mut next: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+    for &(_, a, b) in open {
+        next.entry(a).or_default().push(b);
+    }
+    let mut filled = HashSet::new();
+    for &(t, a, b) in open {
+        for &c in next.get(&b).into_iter().flatten() {
+            if filled.contains(&(a, b)) || !edges.contains(&(c, a)) {
+                continue;
+            }
+            let [pa, pb, pc] = [a, b, c].map(|v| m.vertices[v]);
+            let sides = [sub(pb, pa), sub(pc, pb), sub(pa, pc)];
+            let longest = sides.iter().map(|&s| norm(s)).fold(0.0, f64::max);
+            if norm(cross(sides[0], sides[1])) < SLIVER * longest {
+                // It can also be there the wrong way round, folded over the boundary.
+                let folded = [[a, b, c], [b, c, a], [c, a, b]];
+                if let Some(t) = m.triangles.iter_mut().find(|t| folded.contains(t)) {
+                    t.reverse();
+                } else {
+                    m.triangles.push([b, a, c]);
+                    m.face_of.push(m.face_of[t]);
+                }
+                filled.extend([(a, b), (b, c), (c, a)]);
+            }
         }
     }
 }
