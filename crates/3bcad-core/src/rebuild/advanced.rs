@@ -2,6 +2,7 @@
 //! (combine, split, delete/keep, move/copy, scale), sketch- and curve-driven patterns, domes and
 //! wraps.
 
+use threebcad_kernel::blend;
 use threebcad_kernel::loft::{self as kloft, Section};
 use threebcad_kernel::sweep::{self as ksweep, Helix, PathSeg, SweepPath};
 use threebcad_kernel::tool::Shape;
@@ -320,6 +321,7 @@ impl Eval {
             FeatureKind::Thread(t) => self.thread(&t),
             FeatureKind::VariableFillet { edge, radii } => self.variable_fillet(&edge, &radii),
             FeatureKind::FaceFillet { a, b, radius } => self.face_fillet(&a, &b, radius),
+            FeatureKind::FullRound { a, center, b } => self.full_round([&a, &center, &b]),
             FeatureKind::Combine { op, main, tools } => self.combine(op, &main, &tools),
             FeatureKind::Split {
                 tool,
@@ -737,6 +739,19 @@ impl Eval {
         );
         self.blend_corners(&mut picked, false, &[])?;
         self.edge_tools(picked, false)
+    }
+
+    fn full_round(&mut self, faces: [&crate::naming::FaceRef; 3]) -> Result<()> {
+        let [(b, a), (b1, center), (b2, other)] = [
+            self.resolve_face(faces[0])?,
+            self.resolve_face(faces[1])?,
+            self.resolve_face(faces[2])?,
+        ];
+        ensure!(b == b1 && b == b2, "select three faces of one body");
+        let body = &self.s.bodies[b];
+        let round = blend::full_round(&body.solid, &body.topo, [a, center, other])?;
+        self.take_blend(b, round);
+        Ok(())
     }
 
     /// Body indices named by a face of each (deduplicated, in order).
