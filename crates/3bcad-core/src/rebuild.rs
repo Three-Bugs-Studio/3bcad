@@ -1460,27 +1460,7 @@ impl Eval {
                 Err(_) if !must => continue,
                 done => done?,
             };
-            let old = body.tags.clone();
-            self.direct(b, blended.solid);
-            let mut new = 0;
-            self.s.bodies[b].tags = blended
-                .from
-                .iter()
-                .map(|from| {
-                    from.map_or_else(
-                        || {
-                            new += 1;
-                            FaceTag {
-                                feature: self.id,
-                                instance: 0,
-                                region: 0,
-                                face: ToolFace::Side(new - 1),
-                            }
-                        },
-                        |f| old[f],
-                    )
-                })
-                .collect();
+            self.take_blend(b, blended);
             picked.retain(|&(pb, e, _)| pb != b || !direct.contains(&e));
             // The other edges are untouched, but the new body counts them differently.
             let now = self.s.bodies[b].topo.clone();
@@ -1492,6 +1472,31 @@ impl Eval {
             }
         }
         Ok(())
+    }
+
+    /// Puts a blended solid in place of body `b`, its new faces named after this feature.
+    fn take_blend(&mut self, b: usize, blended: blend::Blended) {
+        let old = self.s.bodies[b].tags.clone();
+        self.direct(b, blended.solid);
+        let mut new = 0;
+        self.s.bodies[b].tags = blended
+            .from
+            .iter()
+            .map(|from| {
+                from.map_or_else(
+                    || {
+                        new += 1;
+                        FaceTag {
+                            feature: self.id,
+                            instance: 0,
+                            region: 0,
+                            face: ToolFace::Side(new - 1),
+                        }
+                    },
+                    |f| old[f],
+                )
+            })
+            .collect();
     }
 
     fn sheet_base(&mut self, h: &History, sketch: FeatureId, set: (f64, f64, f64), reverse: bool) -> Result<()> {
