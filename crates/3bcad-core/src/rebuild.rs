@@ -8,6 +8,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, ensure, Result};
+use threebcad_kernel::blend::{self, Pick};
 use threebcad_kernel::boolean::{self, GROW};
 use threebcad_kernel::edge_ops::{self, Treatment};
 use threebcad_kernel::operations::{ProfileRegion, ProfileSegment};
@@ -17,7 +18,7 @@ use threebcad_sketch::{Geometry, Segment, Sketch, Status};
 
 use crate::feature::*;
 use crate::holes::{self, ThreadSpec};
-use crate::naming::{self, FaceTag, Named};
+use crate::naming::{self, EdgeRef, FaceTag, Named, VertexRef};
 use crate::{FeatureId, History};
 
 mod advanced;
@@ -68,6 +69,15 @@ impl Named for Body {
     }
 }
 
+/// Where three or more edges of a fillet meet.
+#[derive(Clone, Debug)]
+pub struct Corner {
+    pub at: P3,
+    pub vertex: VertexRef,
+    /// The edges, and the middle of each.
+    pub edges: Vec<(EdgeRef, P3)>,
+}
+
 /// Result of evaluating the tree up to the rollback bar.
 #[derive(Clone, Default)]
 pub struct Rebuild {
@@ -100,6 +110,8 @@ pub struct Rebuild {
     pub members: Vec<(FeatureId, String, f64, [f64; 2])>,
     /// Imported reference meshes (not solids).
     pub meshes: Vec<(FeatureId, Arc<threebcad_kernel::mesher::PrintMesh>)>,
+    /// The corners of each fillet, before it was applied.
+    pub corners: HashMap<FeatureId, Vec<Corner>>,
     /// Features evaluated in this rebuild (the rest came from the cache).
     pub evaluated: usize,
 }
@@ -847,7 +859,8 @@ impl Eval {
                 edges,
                 radius,
                 propagate,
-            } => self.edge_feature(&edges, Treatment::Fillet { radius }, false, propagate),
+                setbacks,
+            } => self.edge_feature(&edges, Treatment::Fillet { radius }, false, propagate, &setbacks),
             FeatureKind::Chamfer {
                 edges,
                 kind,
@@ -861,7 +874,7 @@ impl Eval {
                     ChamferKind::DistanceDistance => d2,
                     ChamferKind::AngleDistance => d1 * angle.tan(),
                 };
-                self.edge_feature(&edges, Treatment::Chamfer { d1, d2 }, flip, false)
+                self.edge_feature(&edges, Treatment::Chamfer { d1, d2 }, flip, false, &[])
             }
             FeatureKind::Shell {
                 faces,
@@ -1245,10 +1258,125 @@ impl Eval {
         t: Treatment,
         flip: bool,
         propagate: bool,
+        setbacks: &[Setback],
     ) -> Result<()> {
         ensure!(!edges.is_empty(), "Select edges");
-        let picked: Vec<(usize, usize)> = edges.iter().map(|e| self.resolve_edge(e)).collect::<Result<_>>()?;
-        self.edge_feature_at(picked, t, flip, propagate)
+        let mut picked: Vec<(usize, usize)> = edges.iter().map(|e| self.resolve_edge(e)).collect::<Result<_>>()?;
+        if propagate {
+            self.add_continuations(&mut picked);
+        }
+        self.blend_corners(&mut picked, t, flip, setbacks)?;
+        self.edge_tools(picked, t, flip)
+    }
+
+    /// Builds the edges the tools of `edge_tools` cannot do directly into the body, and takes them
+    /// out of `picked`: rounded edges meeting three or more at a corner, edges along splines and
+    /// where curved faces cross, and whatever is connected to them.
+    fn blend_corners(
+        &mut self,
+        picked: &mut Vec<(usize, usize)>,
+        t: Treatment,
+        flip: bool,
+        setbacks: &[Setback],
+    ) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        picked.retain(|p| seen.insert(*p));
+        let backs: Vec<_> = setbacks
+            .iter()
+            .map(|s| Ok((self.resolve_vertex(&s.vertex)?, self.resolve_edge(&s.edge)?, s.distance)))
+            .collect::<Result<_>>()?;
+        for b in 0..self.s.bodies.len() {
+            let body = &self.s.bodies[b];
+            let topo = body.topo.clone();
+            let mut at: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &(_, e) in picked.iter().filter(|p| p.0 == b) {
+                let mut ends = topo.edges[e].vertices.to_vec();
+                ends.dedup();
+                ends.iter().for_each(|&v| at.entry(v).or_default().push(e));
+            }
+            let round = matches!(t, Treatment::Fillet { .. });
+            let meeting: Vec<(&usize, &Vec<usize>)> = at.iter().filter(|(_, e)| round && e.len() > 2).collect();
+            // The edges to build, spread to every picked edge connected to them.
+            let mut direct: Vec<usize> = picked
+                .iter()
+                .filter(|&&(pb, e)| {
+                    pb == b && (topo.edges[e].curve == EdgeCurve::Other || meeting.iter().any(|(_, m)| m.contains(&e)))
+                })
+                .map(|p| p.1)
+                .collect();
+            let mut i = 0;
+            while i < direct.len() {
+                for v in topo.edges[direct[i]].vertices {
+                    for &e in &at[&v] {
+                        if !direct.contains(&e) {
+                            direct.push(e);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            if direct.is_empty() {
+                continue;
+            }
+            let mut corners = Vec::new();
+            for (&v, edges) in meeting {
+                let edges = edges
+                    .iter()
+                    .filter_map(|&e| Some((naming::edge_ref(&self.s.bodies, b, e)?, topo.edges[e].mid)));
+                corners.push(Corner {
+                    at: topo.vertices[v],
+                    vertex: naming::vertex_ref(&self.s.bodies, b, v).ok_or_else(|| anyhow!("a corner has no name"))?,
+                    edges: edges.collect(),
+                });
+            }
+            corners.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
+            // Before building, so the setbacks can still be edited when that fails.
+            self.s.corners.entry(self.id).or_default().extend(corners);
+            let picks: Vec<Pick> = direct
+                .iter()
+                .map(|&edge| Pick {
+                    edge,
+                    treatment: t,
+                    flip,
+                    setback: topo.edges[edge].vertices.map(|v| {
+                        let back = backs.iter().find(|s| s.0 == (b, v) && s.1 == (b, edge));
+                        back.map_or(0.0, |s| s.2)
+                    }),
+                })
+                .collect();
+            let blended = blend::blend(&body.solid, &topo, &picks)?;
+            let old = body.tags.clone();
+            self.direct(b, blended.solid);
+            let mut new = 0;
+            self.s.bodies[b].tags = blended
+                .from
+                .iter()
+                .map(|from| {
+                    from.map_or_else(
+                        || {
+                            new += 1;
+                            FaceTag {
+                                feature: self.id,
+                                instance: 0,
+                                region: 0,
+                                face: ToolFace::Side(new - 1),
+                            }
+                        },
+                        |f| old[f],
+                    )
+                })
+                .collect();
+            picked.retain(|&(pb, e)| pb != b || !direct.contains(&e));
+            // The other edges are untouched, but the new body counts them differently.
+            let now = self.s.bodies[b].topo.clone();
+            for (_, e) in picked.iter_mut().filter(|p| p.0 == b) {
+                let far = |k: &usize| norm(sub(now.edges[*k].mid, topo.edges[*e].mid));
+                *e = (0..now.edges.len())
+                    .min_by(|x, y| far(x).total_cmp(&far(y)))
+                    .ok_or_else(|| anyhow!("an edge is gone"))?;
+            }
+        }
+        Ok(())
     }
 
     fn sheet_base(&mut self, h: &History, sketch: FeatureId, set: (f64, f64, f64), reverse: bool) -> Result<()> {
@@ -1445,43 +1573,38 @@ impl Eval {
         Ok(())
     }
 
-    /// `edge_feature` on resolved (body, edge) pairs.
-    fn edge_feature_at(
-        &mut self,
-        mut picked: Vec<(usize, usize)>,
-        t: Treatment,
-        flip: bool,
-        propagate: bool,
-    ) -> Result<()> {
-        if propagate {
-            // Add neighbours that continue a picked edge without a corner.
-            let mut i = 0;
-            while i < picked.len() {
-                let (b, e) = picked[i];
-                let topo = &self.s.bodies[b].topo;
-                let me = &topo.edges[e];
-                for (k, other) in topo.edges.iter().enumerate() {
-                    if picked.contains(&(b, k)) {
-                        continue;
-                    }
-                    let shared = me.vertices.iter().find(|v| other.vertices.contains(v));
-                    let Some(&v) = shared else { continue };
-                    let p = topo.vertices[v];
-                    let dir_at = |ed: &topology::TopoEdge| {
-                        let (first, last) = (ed.points[0], *ed.points.last().unwrap());
-                        if norm(sub(first, p)) < norm(sub(last, p)) {
-                            unit(sub(ed.points[1], first))
-                        } else {
-                            unit(sub(ed.points[ed.points.len() - 2], last))
-                        }
-                    };
-                    if dot(dir_at(me), dir_at(other)) < -0.999 {
-                        picked.push((b, k));
-                    }
+    /// Adds neighbours that continue a picked edge without a corner.
+    fn add_continuations(&self, picked: &mut Vec<(usize, usize)>) {
+        let mut i = 0;
+        while i < picked.len() {
+            let (b, e) = picked[i];
+            let topo = &self.s.bodies[b].topo;
+            let me = &topo.edges[e];
+            for (k, other) in topo.edges.iter().enumerate() {
+                if picked.contains(&(b, k)) {
+                    continue;
                 }
-                i += 1;
+                let shared = me.vertices.iter().find(|v| other.vertices.contains(v));
+                let Some(&v) = shared else { continue };
+                let p = topo.vertices[v];
+                let dir_at = |ed: &topology::TopoEdge| {
+                    let (first, last) = (ed.points[0], *ed.points.last().unwrap());
+                    if norm(sub(first, p)) < norm(sub(last, p)) {
+                        unit(sub(ed.points[1], first))
+                    } else {
+                        unit(sub(ed.points[ed.points.len() - 2], last))
+                    }
+                };
+                if dot(dir_at(me), dir_at(other)) < -0.999 {
+                    picked.push((b, k));
+                }
             }
+            i += 1;
         }
+    }
+
+    /// Rounds or bevels (body, edge) pairs with a tool each.
+    fn edge_tools(&mut self, picked: Vec<(usize, usize)>, t: Treatment, flip: bool) -> Result<()> {
         // Tools come from the topology before any of them is applied.
         let mut tools: Vec<(usize, Arc<Topology>, edge_ops::EdgeTool, usize)> = Vec::new();
         // Whole circles between a flat face and a cylinder are rounded directly (truck cannot
@@ -1607,7 +1730,7 @@ impl Eval {
         ensure!(
             first.op == OpKind::Add && rest.iter().all(|s| s.op == OpKind::Sub),
             "Shell and Draft work on bodies made of one boss followed by cuts, holes, fillets and chamfers \
-             (threads and fillets on round edges must come after them)"
+             (threads, fillets on round edges and rounded corners must come after them)"
         );
         Ok((first.clone(), rest.to_vec()))
     }
