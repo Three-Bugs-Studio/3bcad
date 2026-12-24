@@ -727,7 +727,7 @@ impl Eval {
                 }
                 let (x, y) = ((bi, e.sides[0].face), (bi, e.sides[1].face));
                 if (fa.contains(&x) && fb.contains(&y)) || (fa.contains(&y) && fb.contains(&x)) {
-                    picked.push((bi, ei));
+                    picked.push((bi, ei, Treatment::Fillet { radius }));
                 }
             }
         }
@@ -735,8 +735,8 @@ impl Eval {
             !picked.is_empty(),
             "the two face sets do not meet along an edge (fillets across a gap are not supported yet)"
         );
-        self.blend_corners(&mut picked, Treatment::Fillet { radius }, false, &[])?;
-        self.edge_tools(picked, Treatment::Fillet { radius }, false)
+        self.blend_corners(&mut picked, false, &[])?;
+        self.edge_tools(picked, false)
     }
 
     /// Body indices named by a face of each (deduplicated, in order).
