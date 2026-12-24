@@ -389,6 +389,20 @@ en: Helix/Spiral
 vi: Xoắn ốc
 en: Face Fillet
 vi: Bo tròn mặt
+en: Full Round
+vi: Bo tròn hoàn toàn
+en: Select a side face, the center face, then the other side face; a round takes the center's place
+vi: Chọn một mặt bên, mặt giữa, rồi mặt bên còn lại; mặt giữa được thay bằng cung tròn
+en: Full Round: select a side face, the center face and the other side face
+vi: Bo tròn hoàn toàn: chọn một mặt bên, mặt giữa và mặt bên còn lại
+en: First side face
+vi: Mặt bên thứ nhất
+en: Center face
+vi: Mặt giữa
+en: Second side face
+vi: Mặt bên thứ hai
+en: Replaces the center face by a round tangent to all three. The radius follows from them.
+vi: Thay mặt giữa bằng cung tròn tiếp tuyến với cả ba mặt. Bán kính được tự tính.
 en: Wrap
 vi: Quấn
 en: Fit
