@@ -7,6 +7,17 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Fillet corners (#165): where three or more rounded edges meet, the corner between them is rounded too: a
+  ball for equal edges, a smooth patch otherwise. **Corner setbacks** in the Properties panel sets how far
+  from the corner each edge stops. A corner that cannot be built is named in the error.
+- Fillets and chamfers on spline edges and where curved faces cross, on imported STEP bodies too (#166).
+
+### Fixed
+
+- Some meshes no longer keep a hair-thin triangle open or folded at the border of a curved face.
+
 ## [1.4.0] - 2026-12-21
 
 ### Added
