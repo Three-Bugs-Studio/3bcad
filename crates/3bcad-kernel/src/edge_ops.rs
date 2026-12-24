@@ -24,6 +24,16 @@ pub enum Treatment {
     },
 }
 
+impl Treatment {
+    /// The radius, or the larger distance.
+    pub fn size(&self) -> f64 {
+        match *self {
+            Treatment::Fillet { radius } => radius,
+            Treatment::Chamfer { d1, d2 } => d1.max(d2),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeTool {
     pub tool: Tool,
@@ -233,10 +243,7 @@ pub fn edge_tool_crossing(topo: &Topology, edge: usize, t: Treatment, flip: bool
         (&e.sides[0], &e.sides[1])
     };
     let convex = dot(a.inward, b.normal) < 0.0;
-    let size = match t {
-        Treatment::Fillet { radius } => radius,
-        Treatment::Chamfer { d1, d2 } => d1.max(d2),
-    };
+    let size = t.size();
     // Convex corners reach into air, so a generous margin is harmless; concave ones reach into
     // material and must stay inside thin walls.
     let behind = if convex { 1.5 * size } else { 0.25 * size };
