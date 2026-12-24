@@ -651,6 +651,12 @@ pub enum FeatureKind {
         b: Vec<FaceRef>,
         radius: f64,
     },
+    /// Replaces the face `center`, between `a` and `b`, by a round tangent to all three.
+    FullRound {
+        a: FaceRef,
+        center: FaceRef,
+        b: FaceRef,
+    },
     /// Merges, subtracts or intersects bodies; each body is named by one of its faces.
     Combine {
         op: CombineOp,
@@ -866,6 +872,7 @@ impl FeatureKind {
             FeatureKind::Thread(_) => "Thread",
             FeatureKind::VariableFillet { .. } => "VarFillet",
             FeatureKind::FaceFillet { .. } => "FaceFillet",
+            FeatureKind::FullRound { .. } => "FullRound",
             FeatureKind::Combine { .. } => "Combine",
             FeatureKind::Split { .. } => "Split",
             FeatureKind::DeleteBody { keep: true, .. } => "Body-Keep",
@@ -1051,6 +1058,7 @@ impl FeatureKind {
             FeatureKind::Thread(t) => face(&t.face, &mut out),
             FeatureKind::VariableFillet { edge: e, .. } => edge(e, &mut out),
             FeatureKind::FaceFillet { a, b, .. } => a.iter().chain(b).for_each(|f| face(f, &mut out)),
+            FeatureKind::FullRound { a, center, b } => [a, center, b].into_iter().for_each(|f| face(f, &mut out)),
             FeatureKind::Combine { main, tools, .. } => {
                 std::iter::once(main).chain(tools).for_each(|f| face(f, &mut out))
             }
