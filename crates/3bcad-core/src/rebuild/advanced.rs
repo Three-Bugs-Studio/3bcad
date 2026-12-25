@@ -2,6 +2,7 @@
 //! (combine, split, delete/keep, move/copy, scale), sketch- and curve-driven patterns, domes and
 //! wraps.
 
+use threebcad_kernel::blend;
 use threebcad_kernel::loft::{self as kloft, Section};
 use threebcad_kernel::sweep::{self as ksweep, Helix, PathSeg, SweepPath};
 use threebcad_kernel::tool::Shape;
@@ -320,6 +321,7 @@ impl Eval {
             FeatureKind::Thread(t) => self.thread(&t),
             FeatureKind::VariableFillet { edge, radii } => self.variable_fillet(&edge, &radii),
             FeatureKind::FaceFillet { a, b, radius } => self.face_fillet(&a, &b, radius),
+            FeatureKind::FullRound { a, center, b } => self.full_round([&a, &center, &b]),
             FeatureKind::Combine { op, main, tools } => self.combine(op, &main, &tools),
             FeatureKind::Split {
                 tool,
@@ -685,13 +687,23 @@ impl Eval {
     fn variable_fillet(&mut self, edge: &crate::naming::EdgeRef, radii: &[[f64; 2]]) -> Result<()> {
         let (b, e) = self.resolve_edge(edge)?;
         let topo = self.s.bodies[b].topo.clone();
-        let (start, dir) = match topo.edges[e].curve {
-            EdgeCurve::Line { a, b } => (a, unit(sub(b, a))),
-            _ => bail!("a variable fillet needs a straight edge"),
+        if edge_ops::full_circle(&topo, e) {
+            self.s.rims.insert(self.id);
+        }
+        let first = match blend::variable_fillet(&self.s.bodies[b].solid, &topo, e, radii) {
+            Ok(blended) => {
+                self.take_blend(b, blended);
+                return Ok(());
+            }
+            Err(err) => err,
         };
+        // Straight edges with ends that cannot be built directly: a tool may still do.
+        let EdgeCurve::Line { a, b: end } = topo.edges[e].curve else {
+            return Err(first);
+        };
+        let (start, dir) = (a, unit(sub(end, a)));
         let plane = Plane::from_origin_normal(start, dir);
         // truck accepts some builds of the same tool and not others: try each in turn.
-        let mut last = None;
         for attempt in 0..edge_ops::VARIABLE_FILLET_TRIES {
             let (solid, add) = edge_ops::variable_fillet(&topo, e, radii, attempt)?;
             let shape = Shape::new(vec![solid], plane, |_| ToolFace::Side(0));
@@ -706,13 +718,10 @@ impl Eval {
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("the geometry kernel could not compute this fillet")));
             match result {
                 Ok(()) => return Ok(()),
-                Err(err) => {
-                    self.s.bodies = before;
-                    last = Some(err);
-                }
+                Err(_) => self.s.bodies = before,
             }
         }
-        Err(last.expect("at least one attempt"))
+        Err(first)
     }
 
     fn face_fillet(&mut self, a: &[crate::naming::FaceRef], b: &[crate::naming::FaceRef], radius: f64) -> Result<()> {
@@ -727,7 +736,7 @@ impl Eval {
                 }
                 let (x, y) = ((bi, e.sides[0].face), (bi, e.sides[1].face));
                 if (fa.contains(&x) && fb.contains(&y)) || (fa.contains(&y) && fb.contains(&x)) {
-                    picked.push((bi, ei));
+                    picked.push((bi, ei, Treatment::Fillet { radius }));
                 }
             }
         }
@@ -735,8 +744,21 @@ impl Eval {
             !picked.is_empty(),
             "the two face sets do not meet along an edge (fillets across a gap are not supported yet)"
         );
-        self.blend_corners(&mut picked, Treatment::Fillet { radius }, false, &[])?;
-        self.edge_tools(picked, Treatment::Fillet { radius }, false)
+        self.blend_corners(&mut picked, false, &[], blend::Profile::Circular)?;
+        self.edge_tools(picked, false)
+    }
+
+    fn full_round(&mut self, faces: [&crate::naming::FaceRef; 3]) -> Result<()> {
+        let [(b, a), (b1, center), (b2, other)] = [
+            self.resolve_face(faces[0])?,
+            self.resolve_face(faces[1])?,
+            self.resolve_face(faces[2])?,
+        ];
+        ensure!(b == b1 && b == b2, "select three faces of one body");
+        let body = &self.s.bodies[b];
+        let round = blend::full_round(&body.solid, &body.topo, [a, center, other])?;
+        self.take_blend(b, round);
+        Ok(())
     }
 
     /// Body indices named by a face of each (deduplicated, in order).

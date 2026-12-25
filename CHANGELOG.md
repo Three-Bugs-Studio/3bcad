@@ -13,11 +13,22 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
   ball for equal edges, a smooth patch otherwise. **Corner setbacks** in the Properties panel sets how far
   from the corner each edge stops. A corner that cannot be built is named in the error.
 - Fillets and chamfers on spline edges and where curved faces cross, on imported STEP bodies too (#166).
+- Fillet selection (#167): a fillet keeps the faces and features it was given and rounds all their edges
+  after every change. **Select loop** picks the edges round a face.
+- Multiple radius fillet (#168): any edge of a fillet can have its own radius, which equations can drive.
+- **Full Round** (#169): replaces the face between two others, such as the top of a rib, by a round tangent to
+  all three.
+- Fillet **Profile** (#170): circular, conic with a rho from 0.05 to 0.95, or curvature continuous.
+- **Variable Fillet** on curved edges (#171): arcs, splines and whole rims, where the radius is set by angle.
 - Sample files for the enclosure tutorial (#173): the finished box, lid, assembly and a 3MF ready for the
   slicer, linked from the [tutorial](docs/tutorials/enclosure.md).
 
 ### Fixed
 
+- Fillets and chamfers whose edges meet, such as the rim of a box, no longer fail or leave gaps in the mesh.
+- Fillets and chamfers on single straight edges and open arcs no longer leave small gaps in a fine mesh, and
+  a fillet that ends at a round notch of about its own radius no longer breaks the body.
+- Clicking the middle of a long edge in perspective view selects the edge, not the face beside it.
 - Some meshes no longer keep a hair-thin triangle open or folded at the border of a curved face.
 
 ## [1.4.0] - 2026-12-21

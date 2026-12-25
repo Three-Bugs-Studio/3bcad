@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+pub use threebcad_kernel::blend::Profile;
 use threebcad_kernel::mesher::PrintMesh;
 use threebcad_kernel::{CompressedSolid, Plane};
 use threebcad_sketch::{EntityId, Sketch};
@@ -563,6 +564,17 @@ pub struct Setback {
     pub distance: f64,
 }
 
+fn is_circular(p: &Profile) -> bool {
+    *p == Profile::Circular
+}
+
+/// An edge of a fillet with a radius of its own.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EdgeRadius {
+    pub edge: EdgeRef,
+    pub radius: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum FeatureKind {
     /// A sketch on a plane; `on` makes it follow a face or reference plane when the model changes.
@@ -581,6 +593,18 @@ pub enum FeatureKind {
         /// Where an edge stops before a corner it shares with other rounded edges.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         setbacks: Vec<Setback>,
+        /// Faces whose edges are all rounded, whatever they are after a rebuild.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<FaceRef>,
+        /// Features whose edges are all rounded: the ones they added to the body.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<FeatureId>,
+        /// The edges that do not have the common `radius`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        radii: Vec<EdgeRadius>,
+        /// The shape across the edges.
+        #[serde(default, skip_serializing_if = "is_circular")]
+        profile: Profile,
     },
     Chamfer {
         edges: Vec<EdgeRef>,
@@ -624,7 +648,8 @@ pub enum FeatureKind {
     /// A reference curve (no material).
     Helix(HelixDef),
     Thread(ThreadDef),
-    /// A fillet on one straight edge whose radius changes along it: `(position 0..1, radius)`.
+    /// A fillet on one edge whose radius changes along it: `(position 0..1, radius)`. On a rim it goes
+    /// all the way round, and a position is a fraction of a turn.
     VariableFillet {
         edge: EdgeRef,
         radii: Vec<[f64; 2]>,
@@ -634,6 +659,12 @@ pub enum FeatureKind {
         a: Vec<FaceRef>,
         b: Vec<FaceRef>,
         radius: f64,
+    },
+    /// Replaces the face `center`, between `a` and `b`, by a round tangent to all three.
+    FullRound {
+        a: FaceRef,
+        center: FaceRef,
+        b: FaceRef,
     },
     /// Merges, subtracts or intersects bodies; each body is named by one of its faces.
     Combine {
@@ -802,6 +833,20 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Shared<T> {
 }
 
 impl FeatureKind {
+    /// A fillet of `edges` with one radius.
+    pub fn fillet(edges: Vec<EdgeRef>, radius: f64) -> FeatureKind {
+        FeatureKind::Fillet {
+            edges,
+            radius,
+            propagate: true,
+            setbacks: Vec::new(),
+            faces: Vec::new(),
+            features: Vec::new(),
+            radii: Vec::new(),
+            profile: Profile::Circular,
+        }
+    }
+
     /// Name prefix in the feature tree ("Boss-Extrude" + number).
     pub fn prefix(&self) -> &'static str {
         match self {
@@ -837,6 +882,7 @@ impl FeatureKind {
             FeatureKind::Thread(_) => "Thread",
             FeatureKind::VariableFillet { .. } => "VarFillet",
             FeatureKind::FaceFillet { .. } => "FaceFillet",
+            FeatureKind::FullRound { .. } => "FullRound",
             FeatureKind::Combine { .. } => "Combine",
             FeatureKind::Split { .. } => "Split",
             FeatureKind::DeleteBody { keep: true, .. } => "Body-Keep",
@@ -927,8 +973,18 @@ impl FeatureKind {
                     axis(a, &mut out);
                 }
             }
-            FeatureKind::Fillet { edges, setbacks, .. } => {
+            FeatureKind::Fillet {
+                edges,
+                setbacks,
+                faces,
+                features,
+                radii,
+                ..
+            } => {
                 edges.iter().for_each(|e| edge(e, &mut out));
+                faces.iter().for_each(|f| face(f, &mut out));
+                out.extend(features);
+                radii.iter().for_each(|r| edge(&r.edge, &mut out));
                 for s in setbacks {
                     vertex(&s.vertex, &mut out);
                     edge(&s.edge, &mut out);
@@ -1012,6 +1068,7 @@ impl FeatureKind {
             FeatureKind::Thread(t) => face(&t.face, &mut out),
             FeatureKind::VariableFillet { edge: e, .. } => edge(e, &mut out),
             FeatureKind::FaceFillet { a, b, .. } => a.iter().chain(b).for_each(|f| face(f, &mut out)),
+            FeatureKind::FullRound { a, center, b } => [a, center, b].into_iter().for_each(|f| face(f, &mut out)),
             FeatureKind::Combine { main, tools, .. } => {
                 std::iter::once(main).chain(tools).for_each(|f| face(f, &mut out))
             }

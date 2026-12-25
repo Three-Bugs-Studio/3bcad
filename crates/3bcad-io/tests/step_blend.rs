@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use threebcad_io::{read_step, write_step};
-use threebcad_kernel::blend::{blend, Pick};
+use threebcad_kernel::blend::{blend, full_round, Pick, Profile};
 use threebcad_kernel::edge_ops::Treatment;
 use threebcad_kernel::mass::mass_properties;
 use threebcad_kernel::mesher::print_mesh;
@@ -48,6 +48,7 @@ fn blend_curves(s: &Solid, pick: impl Fn(f64) -> bool, size: f64, per_mm: Option
                 edge,
                 treatment,
                 flip: false,
+                profile: Profile::Circular,
                 setback: [0.0; 2],
             })
             .collect();
@@ -79,15 +80,55 @@ fn spline_edges_of_an_imported_plate() {
         holes: Vec::new(),
     };
     let plate = extrude(&[region], 10.0, &Plane::TOP).unwrap().remove(0);
-    let path = std::env::temp_dir().join(format!("3bcad-step-blend-{}.step", std::process::id()));
-    write_step(&path, "plate", [&plate], &[]).unwrap();
+    let plate = through_step(&plate, "plate");
+    let area = (1.0 - PI / 4.0) * 1.5 * 1.5;
+    blend_curves(&plate, |_| true, 1.5, Some([area, 1.125]));
+}
+
+/// The body written to a STEP file and read back.
+fn through_step(s: &Solid, name: &str) -> Solid {
+    let path = std::env::temp_dir().join(format!("3bcad-step-{name}-{}.step", std::process::id()));
+    write_step(&path, name, [s], &[]).unwrap();
     let import = read_step(&std::fs::read(&path).unwrap()).unwrap();
     std::fs::remove_file(&path).unwrap();
-    let area = (1.0 - PI / 4.0) * 1.5 * 1.5;
-    blend_curves(
-        &extract_solid(&import.solids[0]).unwrap(),
-        |_| true,
-        1.5,
-        Some([area, 1.125]),
-    );
+    extract_solid(&import.solids[0]).unwrap()
+}
+
+#[test]
+fn a_full_round_on_a_curved_wall_survives_step() {
+    // A quarter of a ring, 4 mm thick.
+    let line = |from, to| ProfileSegment::Line { from, to };
+    let arc = |from, to, ccw| ProfileSegment::Arc {
+        center: [0.0, 0.0],
+        from,
+        to,
+        ccw,
+    };
+    let region = ProfileRegion {
+        outer: vec![
+            line([20.0, 0.0], [24.0, 0.0]),
+            arc([24.0, 0.0], [0.0, 24.0], true),
+            line([0.0, 24.0], [0.0, 20.0]),
+            arc([0.0, 20.0], [20.0, 0.0], false),
+        ],
+        holes: Vec::new(),
+    };
+    let wall = extrude(&[region], 15.0, &Plane::TOP).unwrap().remove(0);
+    let imported = through_step(&wall, "wall");
+    for wall in [wall, imported] {
+        let topo = analyze(&wall, 0.002);
+        let round = |r: f64| {
+            let hit = |f: &threebcad_kernel::topology::TopoFace| f.cylinder.is_some_and(|c| (c.2 - r).abs() < 1e-6);
+            topo.faces.iter().position(hit).unwrap()
+        };
+        let flat = |f: &threebcad_kernel::topology::TopoFace| f.plane.is_some() && (f.sample[2] - 15.0).abs() < 1e-6;
+        let top = topo.faces.iter().position(flat).unwrap();
+        let out = full_round(&wall, &topo, [round(20.0), top, round(24.0)]).unwrap().solid;
+        // The missing corners turned about the axis, evenly on both sides of the middle of the wall.
+        let off = (4.0 * 2.0 - PI * 2.0) * 22.0 * PI / 2.0;
+        let want = volume(&wall) - off;
+        for s in [through_step(&out, "round"), out] {
+            assert!((volume(&s) - want).abs() < 0.3, "{} instead of {want}", volume(&s));
+        }
+    }
 }

@@ -66,16 +66,29 @@ size. The [bottle cap tutorial](../tutorials/bottle-cap.md) shows a complete exa
 
 ## Edges and faces
 
-- **Fillet**: rounds the selected edges, or every edge of the selected faces (2 mm to start with).
+- **Fillet**: rounds the selected edges, every edge of the selected faces, or every edge a feature
+  selected in the tree made (2 mm to start with). Faces and features keep all their edges rounded when
+  the part changes. **Radius of each edge** in the Properties panel gives single edges another radius;
+  equations name them `D2@Fillet1`, `D3@Fillet1` and so on. With an edge selected, **Select loop**
+  picks every edge round its face.
   **Tangent propagation** also rounds edges that continue a selected edge smoothly. Round edges, such as
   a rod's end or a hole's rim, can be filleted too, and so can spline edges and the edges where curved
   faces cross. Where three or more rounded edges meet, the corner is rounded with them; open **Corner
   setbacks** to stop an edge farther from its corner and make the patch there larger.
+  **Profile** sets the shape across the edge: **Circular**, **Conic** (**Rho** from 0.05, nearly flat, to
+  0.95, nearly the sharp corner; 0.85 at most where three edges meet) or **Curvature continuous**, which
+  bends into the faces without the sudden change a circular fillet shows in reflections.
 - **Chamfer**: bevels the selected edges (1 mm to start with): **Equal distance**,
   **Distance-distance** or **Angle-distance**, and **Flip direction**.
-- **Variable Fillet**: select one straight edge; the radius runs from 1 to 3 mm along it. Add points with
-  **Add a point** and set the radius at each (0 is the edge's start, 1 its end).
+- **Variable Fillet**: select one edge, straight or curved; the radius runs from 1 to 3 mm along it. Add
+  points with **Add a point** and set the radius at each (0 is the edge's start, 1 its end). On a round rim
+  the fillet goes all the way round and the points are angles: 0° points along X (along Y when the rim faces
+  X).
 - **Face Fillet**: select faces; the first is set 1 and the rest set 2. It rounds where the sets meet.
+- **Full Round**: select a side face, the center face and the other side face, in that order (**Ctrl+click**),
+  for example the side, top and other side of a rib. A round tangent to all three takes the place of the
+  center face, and the radius follows from them. The center face must be a strip with one edge along each side
+  face and one at each end.
 - **Shell**: hollows the body and removes the selected faces (1 mm wall to start with). Set
   **Thickness**, or tick **Shell outward** to add the wall outside.
 - **Draft**: select side faces to tilt them by an angle (3° to start with) about the Top Plane, or about a

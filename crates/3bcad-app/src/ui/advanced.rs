@@ -161,7 +161,15 @@ fn size_editor(ed: &mut Ed, ui: &mut egui::Ui, id: &str, standard: &mut HoleStan
 }
 
 /// The Properties panel for a v0.4 feature.
-pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId, kind: &mut FeatureKind, p: &Picks) {
+pub(crate) fn editor(
+    ed: &mut Ed,
+    ui: &mut egui::Ui,
+    h: &History,
+    me: FeatureId,
+    kind: &mut FeatureKind,
+    p: &Picks,
+    rim: bool,
+) {
     match kind {
         FeatureKind::Sweep(w) => {
             ui.label(tr("Profile"));
@@ -328,11 +336,24 @@ pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId,
                     *edge = p.edges[0].clone();
                 }
             });
-            ui.label(tr("Radius at points along the edge (0 = start, 1 = end)"));
+            // On a whole rim a position is an angle.
+            ui.label(tr(if rim {
+                "Radius at angles round the rim (0° points along X, or Y when the rim faces X)"
+            } else {
+                "Radius at points along the edge (0 = start, 1 = end)"
+            }));
             let mut remove = None;
             for (i, r) in radii.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    ed.track(ui.add(number(&mut r[0]).speed(0.01).range(0.0..=1.0).prefix("at ")));
+                    if rim {
+                        let mut turn = 360.0 * r[0];
+                        let field = number(&mut turn).speed(1.0).range(0.0..=360.0).suffix("°");
+                        if ed.track(ui.add(field)).changed() {
+                            r[0] = turn / 360.0;
+                        }
+                    } else {
+                        ed.track(ui.add(number(&mut r[0]).speed(0.01).range(0.0..=1.0).prefix("at ")));
+                    }
                     ed.track(ui.add(length(&mut r[1]).speed(0.05).range(0.01..=1000.0)));
                     if ui.small_button("✖").clicked() {
                         remove = Some(i);
@@ -345,7 +366,12 @@ pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId,
             }
             if ed.button(ui, "Add a point", true) {
                 let last = radii.last().map_or(1.0, |r| r[1]);
-                radii.push([0.5, last]);
+                // In the widest gap, where no other point is.
+                radii.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                let ends = radii.iter().map(|r| r[0]).chain([1.0]).collect::<Vec<_>>();
+                let gap = |w: &&[f64]| w[1] - w[0];
+                let wide = ends.windows(2).max_by(|a, b| gap(a).total_cmp(&gap(b)));
+                radii.push([wide.map_or(0.5, |w| 0.5 * (w[0] + w[1])), last]);
                 radii.sort_by(|a, b| a[0].total_cmp(&b[0]));
             }
         }
@@ -354,6 +380,14 @@ pub(crate) fn editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId,
             faces_line(ed, ui, "faces in set 2", b, p);
             ed.length(ui, "Radius", radius, 0.001);
             ui.weak(tr("Rounds every edge where a face of set 1 meets a face of set 2."));
+        }
+        FeatureKind::FullRound { a, center, b } => {
+            face_line(ed, ui, tr("First side face"), a, p);
+            face_line(ed, ui, tr("Center face"), center, p);
+            face_line(ed, ui, tr("Second side face"), b, p);
+            ui.weak(tr(
+                "Replaces the center face by a round tangent to all three. The radius follows from them.",
+            ));
         }
         FeatureKind::Combine { op, main, tools } => {
             egui::ComboBox::from_id_salt("combine_op")
@@ -1054,19 +1088,18 @@ pub(crate) fn shaping(app: &mut App, ui: &mut egui::Ui) {
             ui,
             "variable_fillet",
             "Variable Fillet",
-            "Select one straight edge: its radius runs from 1 to 3 mm",
+            "Select one edge: its radius runs from 1 to 3 mm, or from side to side of a rim",
         ) {
             let Some(edge) = app.selected_edges(false).into_iter().next() else {
-                app.status = tr("Variable Fillet: select a straight edge first").into();
+                app.status = tr("Variable Fillet: select an edge first").into();
                 return;
             };
-            create(
-                app,
-                FeatureKind::VariableFillet {
-                    edge,
-                    radii: vec![[0.0, 1.0], [1.0, 3.0]],
-                },
-            );
+            let rim = app
+                .doc
+                .resolve_edge(&edge)
+                .is_some_and(|(b, e)| threebcad_kernel::edge_ops::full_circle(&app.doc.bodies()[b].topo, e));
+            let radii = vec![[0.0, 1.0], [if rim { 0.5 } else { 1.0 }, 3.0]];
+            create(app, FeatureKind::VariableFillet { edge, radii });
         }
         if small(
             ui,
@@ -1087,6 +1120,18 @@ pub(crate) fn shaping(app: &mut App, ui: &mut egui::Ui) {
                     radius: 2.0,
                 },
             );
+        }
+        if small(
+            ui,
+            "full_round",
+            "Full Round",
+            "Select a side face, the center face, then the other side face; a round takes the center's place",
+        ) {
+            let Ok([a, center, b]) = <[_; 3]>::try_from(app.selected_faces()) else {
+                app.status = tr("Full Round: select a side face, the center face and the other side face").into();
+                return;
+            };
+            create(app, FeatureKind::FullRound { a, center, b });
         }
     });
     stack(ui, |ui| {
