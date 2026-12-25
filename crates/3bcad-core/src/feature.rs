@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+pub use threebcad_kernel::blend::Profile;
 use threebcad_kernel::mesher::PrintMesh;
 use threebcad_kernel::{CompressedSolid, Plane};
 use threebcad_sketch::{EntityId, Sketch};
@@ -563,6 +564,10 @@ pub struct Setback {
     pub distance: f64,
 }
 
+fn is_circular(p: &Profile) -> bool {
+    *p == Profile::Circular
+}
+
 /// An edge of a fillet with a radius of its own.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct EdgeRadius {
@@ -597,6 +602,9 @@ pub enum FeatureKind {
         /// The edges that do not have the common `radius`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<EdgeRadius>,
+        /// The shape across the edges.
+        #[serde(default, skip_serializing_if = "is_circular")]
+        profile: Profile,
     },
     Chamfer {
         edges: Vec<EdgeRef>,
@@ -640,7 +648,8 @@ pub enum FeatureKind {
     /// A reference curve (no material).
     Helix(HelixDef),
     Thread(ThreadDef),
-    /// A fillet on one straight edge whose radius changes along it: `(position 0..1, radius)`.
+    /// A fillet on one edge whose radius changes along it: `(position 0..1, radius)`. On a rim it goes
+    /// all the way round, and a position is a fraction of a turn.
     VariableFillet {
         edge: EdgeRef,
         radii: Vec<[f64; 2]>,
@@ -834,6 +843,7 @@ impl FeatureKind {
             faces: Vec::new(),
             features: Vec::new(),
             radii: Vec::new(),
+            profile: Profile::Circular,
         }
     }
 

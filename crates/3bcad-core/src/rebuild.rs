@@ -8,7 +8,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, ensure, Result};
-use threebcad_kernel::blend::{self, Pick};
+use threebcad_kernel::blend::{self, Pick, Profile};
 use threebcad_kernel::boolean::{self, GROW};
 use threebcad_kernel::edge_ops::{self, Treatment};
 use threebcad_kernel::operations::{ProfileRegion, ProfileSegment};
@@ -114,6 +114,8 @@ pub struct Rebuild {
     pub corners: HashMap<FeatureId, Vec<Corner>>,
     /// The edges each fillet was asked to round, and the middle of each.
     pub rounded: HashMap<FeatureId, Vec<(EdgeRef, P3)>>,
+    /// The variable fillets that go round a whole rim.
+    pub rims: std::collections::HashSet<FeatureId>,
     /// Features evaluated in this rebuild (the rest came from the cache).
     pub evaluated: usize,
 }
@@ -892,9 +894,10 @@ impl Eval {
                 faces,
                 features,
                 radii,
+                profile,
             } => {
                 let picked = self.edges_to_round(h, &edges, &faces, &features)?;
-                self.fillet(picked, radius, &radii, propagate, &setbacks)
+                self.fillet(picked, radius, &radii, propagate, &setbacks, profile)
             }
             FeatureKind::Chamfer {
                 edges,
@@ -916,7 +919,7 @@ impl Eval {
                     let (b, e) = self.resolve_edge(e)?;
                     picked.push((b, e, t));
                 }
-                self.blend_corners(&mut picked, flip, &[])?;
+                self.blend_corners(&mut picked, flip, &[], Profile::Circular)?;
                 self.edge_tools(picked, flip)
             }
             FeatureKind::Shell {
@@ -1340,7 +1343,11 @@ impl Eval {
         radii: &[EdgeRadius],
         propagate: bool,
         setbacks: &[Setback],
+        profile: Profile,
     ) -> Result<()> {
+        if let Profile::Conic { rho } = profile {
+            ensure!((0.05..=0.95).contains(&rho), "rho must be between 0.05 and 0.95");
+        }
         let mid = |&(b, e): &(usize, usize)| {
             let edge = naming::edge_ref(&self.s.bodies, b, e)?;
             Some((edge, self.s.bodies[b].topo.edges[e].mid))
@@ -1366,12 +1373,12 @@ impl Eval {
             })
             .collect();
         self.add_continuations(&mut picked, own.into_keys().collect(), propagate)?;
-        self.blend_corners(&mut picked, false, setbacks)?;
+        self.blend_corners(&mut picked, false, setbacks, profile)?;
         self.edge_tools(picked, false)
     }
 
     /// Builds edges directly into the body and takes them out of `picked`. First the ones the tools of
-    /// `edge_tools` cannot do: rounded edges meeting three or more at a corner, edges along splines
+    /// `edge_tools` cannot do: profiles other than circular, rounded edges meeting three or more at a corner, edges along splines
     /// and where curved faces cross, and whatever is connected to them. Then other edges that meet,
     /// where the tools often leave gaps; those are left to the tools if they cannot be built.
     fn blend_corners(
@@ -1379,6 +1386,7 @@ impl Eval {
         picked: &mut Vec<(usize, usize, Treatment)>,
         flip: bool,
         setbacks: &[Setback],
+        profile: Profile,
     ) -> Result<()> {
         let mut seen = std::collections::HashSet::new();
         picked.retain(|p| seen.insert((p.0, p.1)));
@@ -1407,7 +1415,9 @@ impl Eval {
                 .filter(|&&(pb, e, _)| {
                     pb == b
                         && if must {
-                            topo.edges[e].curve == EdgeCurve::Other || meeting.iter().any(|(_, m)| m.contains(&e))
+                            profile != Profile::Circular
+                                || topo.edges[e].curve == EdgeCurve::Other
+                                || meeting.iter().any(|(_, m)| m.contains(&e))
                         } else {
                             // `edge_tools` rounds whole circles exactly.
                             topo.edges[e].vertices.iter().any(|v| at[v].len() > 1) && !edge_ops::full_circle(&topo, e)
@@ -1450,6 +1460,7 @@ impl Eval {
                     edge,
                     treatment,
                     flip,
+                    profile,
                     setback: topo.edges[edge].vertices.map(|v| {
                         let back = backs.iter().find(|s| s.0 == (b, v) && s.1 == (b, edge));
                         back.map_or(0.0, |s| s.2)

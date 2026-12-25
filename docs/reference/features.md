@@ -75,10 +75,15 @@ size. The [bottle cap tutorial](../tutorials/bottle-cap.md) shows a complete exa
   a rod's end or a hole's rim, can be filleted too, and so can spline edges and the edges where curved
   faces cross. Where three or more rounded edges meet, the corner is rounded with them; open **Corner
   setbacks** to stop an edge farther from its corner and make the patch there larger.
+  **Profile** sets the shape across the edge: **Circular**, **Conic** (**Rho** from 0.05, nearly flat, to
+  0.95, nearly the sharp corner; 0.85 at most where three edges meet) or **Curvature continuous**, which
+  bends into the faces without the sudden change a circular fillet shows in reflections.
 - **Chamfer**: bevels the selected edges (1 mm to start with): **Equal distance**,
   **Distance-distance** or **Angle-distance**, and **Flip direction**.
-- **Variable Fillet**: select one straight edge; the radius runs from 1 to 3 mm along it. Add points with
-  **Add a point** and set the radius at each (0 is the edge's start, 1 its end).
+- **Variable Fillet**: select one edge, straight or curved; the radius runs from 1 to 3 mm along it. Add
+  points with **Add a point** and set the radius at each (0 is the edge's start, 1 its end). On a round rim
+  the fillet goes all the way round and the points are angles: 0° points along X (along Y when the rim faces
+  X).
 - **Face Fillet**: select faces; the first is set 1 and the rest set 2. It rounds where the sets meet.
 - **Full Round**: select a side face, the center face and the other side face, in that order (**Ctrl+click**),
   for example the side, top and other side of a rib. A round tangent to all three takes the place of the

@@ -18,6 +18,8 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 - Multiple radius fillet (#168): any edge of a fillet can have its own radius, which equations can drive.
 - **Full Round** (#169): replaces the face between two others, such as the top of a rib, by a round tangent to
   all three.
+- Fillet **Profile** (#170): circular, conic with a rho from 0.05 to 0.95, or curvature continuous.
+- **Variable Fillet** on curved edges (#171): arcs, splines and whole rims, where the radius is set by angle.
 - Sample files for the enclosure tutorial (#173): the finished box, lid, assembly and a 3MF ready for the
   slicer, linked from the [tutorial](docs/tutorials/enclosure.md).
 

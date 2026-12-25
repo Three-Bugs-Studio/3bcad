@@ -305,6 +305,16 @@ en: Edge
 vi: Cạnh
 en: Radius at points along the edge (0 = start, 1 = end)
 vi: Bán kính tại các điểm dọc cạnh (0 = đầu, 1 = cuối)
+en: Radius at angles round the rim (0° points along X, or Y when the rim faces X)
+vi: Bán kính tại các góc quanh vành (0° theo hướng X, hoặc Y khi vành hướng theo X)
+en: Circular
+vi: Tròn
+en: Conic
+vi: Đường conic
+en: Curvature continuous
+vi: Liên tục độ cong
+en: Higher is sharper; 0.41 is close to a circle
+vi: Càng cao càng nhọn; 0.41 gần với cung tròn
 en: Rounds every edge where a face of set 1 meets a face of set 2.
 vi: Bo tròn mọi cạnh nơi mặt của nhóm 1 gặp mặt của nhóm 2.
 en: By a plane
@@ -345,8 +355,8 @@ en: Loft: select two or more closed profile sketches (Ctrl+click), in order
 vi: Nối biên dạng: chọn từ hai phác thảo biên dạng kín trở lên (Ctrl+nhấp), theo thứ tự
 en: Helix: select a sketch with a circle first
 vi: Xoắn ốc: hãy chọn trước một phác thảo có đường tròn
-en: Variable Fillet: select a straight edge first
-vi: Bo tròn biến đổi: hãy chọn trước một cạnh thẳng
+en: Variable Fillet: select an edge first
+vi: Bo tròn biến đổi: hãy chọn trước một cạnh
 en: Face Fillet: select two faces or more (Ctrl+click)
 vi: Bo tròn mặt: chọn từ hai mặt trở lên (Ctrl+nhấp)
 en: Thread: select a cylindrical face (a rod or a hole) first
@@ -539,8 +549,8 @@ en: Select two or more profile sketches in order (Ctrl+click), then any guide cu
 vi: Chọn từ hai phác thảo biên dạng trở lên theo thứ tự (Ctrl+nhấp), rồi các đường dẫn hướng nếu có
 en: Select a sketch with a circle: the helix starts on it
 vi: Chọn một phác thảo có đường tròn: xoắn ốc bắt đầu từ đó
-en: Select one straight edge: its radius runs from 1 to 3 mm
-vi: Chọn một cạnh thẳng: bán kính chạy từ 1 đến 3 mm
+en: Select one edge: its radius runs from 1 to 3 mm, or from side to side of a rim
+vi: Chọn một cạnh: bán kính chạy từ 1 đến 3 mm, hoặc từ bên này sang bên kia của một vành tròn
 en: Select faces: the first is set 1, the rest set 2; rounds where the sets meet
 vi: Chọn các mặt: mặt đầu là nhóm 1, còn lại là nhóm 2; bo tròn nơi hai nhóm gặp nhau
 en: Select a cylindrical face: a rod gets an outside thread, a hole an inside one

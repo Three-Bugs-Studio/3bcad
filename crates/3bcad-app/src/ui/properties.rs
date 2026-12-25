@@ -575,8 +575,31 @@ fn feature_panel(app: &mut App, ctx: &egui::Context) {
                         faces,
                         features,
                         radii,
+                        profile,
                     } => {
                         ed.length(ui, "Radius", radius, 0.001);
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Profile"));
+                            let rho = if let Profile::Conic { rho } = *profile {
+                                rho
+                            } else {
+                                0.5
+                            };
+                            for (p, name) in [
+                                (Profile::Circular, "Circular"),
+                                (Profile::Conic { rho }, "Conic"),
+                                (Profile::Curvature, "Curvature continuous"),
+                            ] {
+                                ed.track(ui.radio_value(profile, p, tr(name)));
+                            }
+                        });
+                        if let Profile::Conic { rho } = profile {
+                            ui.horizontal(|ui| {
+                                ui.label("Rho");
+                                ed.track(ui.add(number(rho).speed(0.005).range(0.05..=0.95)))
+                                    .on_hover_text(tr("Higher is sharper; 0.41 is close to a circle"));
+                            });
+                        }
                         ed.check(ui, propagate, "Tangent propagation");
                         if refs_line(&mut ed, ui, "edges", edges.len(), !p.edges.is_empty()) {
                             *edges = p.edges.clone();
@@ -851,7 +874,10 @@ fn feature_panel(app: &mut App, ctx: &egui::Context) {
                             "The rib grows from the line to the nearest wall and stops at the part's bounding box.",
                         );
                     }
-                    other => crate::ui::advanced::editor(&mut ed, ui, h, id, other, &p),
+                    other => {
+                        let rim = app.doc.built().rims.contains(&id);
+                        crate::ui::advanced::editor(&mut ed, ui, h, id, other, &p, rim);
+                    }
                 }
             });
         });

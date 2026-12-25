@@ -66,6 +66,129 @@ fn rounded(size: [f64; 3], r: f64) -> f64 {
     a * b * c + 2.0 * r * (a * b + b * c + c * a) + PI * r * r * (a + b + c) + 4.0 / 3.0 * PI * r.powi(3)
 }
 
+/// The area `profile` with a radius of 1 takes off a square corner.
+fn corner_area(profile: Profile) -> f64 {
+    match profile {
+        Profile::Circular => 1.0 - PI / 4.0,
+        // A parabola.
+        Profile::Conic { rho: 0.5 } => 1.0 / 6.0,
+        // The quintic through (1, 0), (2/3, 0), (1/2, 0), (0, 1/2), (0, 2/3), (0, 1).
+        Profile::Curvature => {
+            let x = |s: f64, t: f64| s.powi(5) + 10.0 / 3.0 * s.powi(4) * t + 5.0 * s.powi(3) * t * t;
+            let at = |i: usize| {
+                let t = i as f64 / 2000.0;
+                [x(1.0 - t, t), x(t, 1.0 - t)]
+            };
+            let slice = |(a, b): ([f64; 2], [f64; 2])| 0.5 * (a[0] * b[1] - a[1] * b[0]);
+            (0..2000).map(|i| slice((at(i), at(i + 1)))).sum()
+        }
+        Profile::Conic { .. } => unreachable!(),
+    }
+}
+
+fn with_profile(edges: Vec<EdgeRef>, radius: f64, shape: Profile) -> FeatureKind {
+    let mut kind = fillet(edges, radius);
+    if let FeatureKind::Fillet { profile, .. } = &mut kind {
+        *profile = shape;
+    }
+    kind
+}
+
+const SHAPES: [Profile; 3] = [Profile::Circular, Profile::Conic { rho: 0.5 }, Profile::Curvature];
+
+#[test]
+fn a_fillet_has_a_profile() {
+    for shape in [Profile::Conic { rho: 0.5 }, Profile::Curvature] {
+        let (mut doc, _) = block();
+        // Two parallel edges: no corners.
+        let along = edges(&doc, |e| (e.mid[0] - 15.0).abs() < 1e-6 && e.mid[2] > 9.0);
+        assert_eq!(along.len(), 2);
+        doc.edit(|h| h.add(with_profile(along, 3.0, shape)).unwrap());
+        let off = 6000.0 - volume(&doc);
+        let want = corner_area(shape) * 9.0 * 60.0;
+        assert!((off - want).abs() < 0.3, "{shape:?}: {off} vs {want}");
+        // Saved in the part.
+        let again = PartDocument::from_json(&doc.to_json()).unwrap();
+        assert!((6000.0 - volume(&again) - off).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_profile_goes_round_rims_and_corners() {
+    // A plate with a hole: the hole's rim, then every edge of the top.
+    let mut sketch = polygon(&[[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]);
+    let c = sketch.add_point(20.0, 15.0);
+    sketch.add_circle(c, 6.0);
+    for shape in SHAPES {
+        let (mut doc, _) = part(sketch.clone(), 10.0);
+        let v0 = volume(&doc);
+        let rim = edges(
+            &doc,
+            |e| matches!(e.curve, EdgeCurve::Circle { center, .. } if center[2] > 9.0),
+        );
+        let f = doc.edit(|h| h.add(with_profile(rim, 2.0, shape)).unwrap());
+        let off = v0 - volume(&doc);
+        // The middle of what is taken off lies between the rim and 2 mm out.
+        let area = corner_area(shape) * 4.0;
+        assert!(
+            off > area * 2.0 * PI * 6.0 && off < area * 2.0 * PI * 8.0,
+            "{shape:?}: {off}"
+        );
+        doc.edit(|h| {
+            h.remove(f);
+        });
+        let top = edges(&doc, |e| e.mid[2] > 9.99);
+        doc.edit(|h| h.add(with_profile(top, 2.0, shape)).unwrap());
+        assert!(volume(&doc) < v0 - off);
+        // Every edge there is, inside and outside corners included.
+        let all = edges(&doc, |e| e.mid[2] < 0.01);
+        doc.edit(|h| h.add(with_profile(all, 1.0, shape)).unwrap());
+        volume(&doc);
+    }
+}
+
+#[test]
+fn rho_has_limits() {
+    for rho in [0.0, 0.04, 0.96, 1.0] {
+        let (mut doc, _) = block();
+        let one = edges(&doc, |e| e.mid[2] > 9.0)[..1].to_vec();
+        let f = doc.edit(|h| h.add(with_profile(one, 2.0, Profile::Conic { rho })).unwrap());
+        assert!(doc.errors()[&f].contains("rho"), "{:?}", doc.errors());
+    }
+}
+
+#[test]
+fn a_variable_fillet_round_a_rim_survives_changes() {
+    let mut sketch = Sketch::default();
+    let c = sketch.add_point(5.0, 5.0);
+    sketch.add_circle(c, 12.0);
+    let (mut doc, boss) = part(sketch, 20.0);
+    let v0 = volume(&doc);
+    let rim = edges(
+        &doc,
+        |e| matches!(e.curve, EdgeCurve::Circle { center, .. } if center[2] > 19.0),
+    );
+    let f = doc.edit(|h| {
+        h.add(FeatureKind::VariableFillet {
+            edge: rim[0].clone(),
+            radii: vec![[0.0, 2.0], [0.25, 4.0], [0.5, 2.0], [0.75, 4.0]],
+        })
+        .unwrap()
+    });
+    let off = v0 - volume(&doc);
+    assert!(doc.built().rims.contains(&f));
+    let k = (1.0 - PI / 4.0) * 2.0 * PI * 11.5;
+    assert!(off > 4.0 * k && off < 16.0 * k, "{off}");
+    // The same rim when the rod is longer.
+    doc.edit(|h| {
+        if let Some(FeatureKind::Extrude(e)) = h.get_mut(boss).map(|f| &mut f.kind) {
+            *e = Extrude::boss(e.sketch, 35.0);
+        }
+    });
+    let longer = v0 * 35.0 / 20.0 - volume(&doc);
+    assert!((longer - off).abs() < 0.2, "{longer} vs {off}");
+}
+
 #[test]
 fn every_edge_of_a_box() {
     let (mut doc, boss) = block();
