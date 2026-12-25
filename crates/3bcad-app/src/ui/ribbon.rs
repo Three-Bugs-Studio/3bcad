@@ -274,6 +274,7 @@ fn features(app: &mut App, ui: &mut egui::Ui) {
                     edges,
                     radius: 2.0,
                     propagate: true,
+                    setbacks: Vec::new(),
                 },
             );
         }

@@ -73,11 +73,19 @@ pub fn face_like(face: &Face, boundaries: Vec<Wire>) -> anyhow::Result<Face> {
 
 /// `face_like` on another surface parametrised like the face's own (a moved copy of it).
 pub fn face_on(face: &Face, boundaries: Vec<Wire>, surface: Surface) -> anyhow::Result<Face> {
+    // The walls of imported cylinders run along their seam twice, which truck only takes unchecked.
+    let seamed = face.boundaries().iter().any(|w| w.is_closed() && !w.is_simple());
+    let new = |wires: Vec<Wire>| -> anyhow::Result<Face> {
+        if seamed {
+            anyhow::ensure!(wires.iter().all(|w| w.is_closed()), "an open boundary");
+            return Ok(Face::new_unchecked(wires, surface));
+        }
+        Ok(Face::try_new(wires, surface)?)
+    };
     if face.orientation() {
-        Ok(Face::try_new(boundaries, surface)?)
+        new(boundaries)
     } else {
-        let inv: Vec<Wire> = boundaries.iter().map(|w| w.inverse()).collect();
-        Ok(Face::try_new(inv, surface)?.inverse())
+        Ok(new(boundaries.iter().map(|w| w.inverse()).collect())?.inverse())
     }
 }
 

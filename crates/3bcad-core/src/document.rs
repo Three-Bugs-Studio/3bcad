@@ -947,6 +947,7 @@ mod tests {
                 edges: vec![edge],
                 radius: 1.0,
                 propagate: true,
+                setbacks: Vec::new(),
             })
             .unwrap()
         });
@@ -976,6 +977,7 @@ mod tests {
                 edges: vec![edge],
                 radius: 2.0,
                 propagate: false,
+                setbacks: Vec::new(),
             })
             .unwrap()
         });

@@ -554,6 +554,15 @@ impl WrapKind {
     }
 }
 
+/// Where three or more rounded edges meet: how far from the `vertex` the fillet of `edge` stops and
+/// the patch between them starts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Setback {
+    pub vertex: VertexRef,
+    pub edge: EdgeRef,
+    pub distance: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum FeatureKind {
     /// A sketch on a plane; `on` makes it follow a face or reference plane when the model changes.
@@ -569,6 +578,9 @@ pub enum FeatureKind {
         radius: f64,
         /// Also round edges that continue a selected edge smoothly.
         propagate: bool,
+        /// Where an edge stops before a corner it shares with other rounded edges.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        setbacks: Vec<Setback>,
     },
     Chamfer {
         edges: Vec<EdgeRef>,
@@ -915,9 +927,14 @@ impl FeatureKind {
                     axis(a, &mut out);
                 }
             }
-            FeatureKind::Fillet { edges, .. } | FeatureKind::Chamfer { edges, .. } => {
-                edges.iter().for_each(|e| edge(e, &mut out))
+            FeatureKind::Fillet { edges, setbacks, .. } => {
+                edges.iter().for_each(|e| edge(e, &mut out));
+                for s in setbacks {
+                    vertex(&s.vertex, &mut out);
+                    edge(&s.edge, &mut out);
+                }
             }
+            FeatureKind::Chamfer { edges, .. } => edges.iter().for_each(|e| edge(e, &mut out)),
             FeatureKind::Shell { faces, .. } | FeatureKind::Fit { faces, .. } => {
                 faces.iter().for_each(|f| face(f, &mut out))
             }

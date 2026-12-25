@@ -735,7 +735,8 @@ impl Eval {
             !picked.is_empty(),
             "the two face sets do not meet along an edge (fillets across a gap are not supported yet)"
         );
-        self.edge_feature_at(picked, Treatment::Fillet { radius }, false, false)
+        self.blend_corners(&mut picked, Treatment::Fillet { radius }, false, &[])?;
+        self.edge_tools(picked, Treatment::Fillet { radius }, false)
     }
 
     /// Body indices named by a face of each (deduplicated, in order).

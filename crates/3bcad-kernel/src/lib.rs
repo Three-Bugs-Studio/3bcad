@@ -1,5 +1,6 @@
 //! B-Rep modelling bridge over the pure-Rust `truck` kernel.
 
+pub mod blend;
 pub mod boolean;
 pub mod dome;
 pub mod edge_ops;

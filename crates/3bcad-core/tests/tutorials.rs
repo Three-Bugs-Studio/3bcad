@@ -201,6 +201,7 @@ fn tutorial_phone_stand() {
             edges: vec![corner],
             radius: 3.0,
             propagate: true,
+            setbacks: Vec::new(),
         })
         .unwrap();
         h.add(FeatureKind::Chamfer {

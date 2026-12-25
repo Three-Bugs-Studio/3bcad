@@ -20,5 +20,5 @@ pub use feature::*;
 pub use history::{Configuration, FeatureId, History, Paint};
 pub use material::Material;
 pub use naming::{EdgeRef, FaceRef, FaceTag, VertexRef};
-pub use rebuild::{Body, Rebuild};
+pub use rebuild::{Body, Corner, Rebuild};
 pub use units::{UnitSystem, Units};
