@@ -13,6 +13,8 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
   ball for equal edges, a smooth patch otherwise. **Corner setbacks** in the Properties panel sets how far
   from the corner each edge stops. A corner that cannot be built is named in the error.
 - Fillets and chamfers on spline edges and where curved faces cross, on imported STEP bodies too (#166).
+- Sample files for the enclosure tutorial (#173): the finished box, lid, assembly and a 3MF ready for the
+  slicer, linked from the [tutorial](docs/tutorials/enclosure.md).
 
 ### Fixed
 
