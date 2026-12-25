@@ -7,6 +7,11 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 
 ## [Unreleased]
 
+### Added
+
+- Sample files for the enclosure tutorial (#173): the finished box, lid, assembly and a 3MF ready for the
+  slicer, linked from the [tutorial](docs/tutorials/enclosure.md).
+
 ## [1.4.0] - 2026-12-21
 
 ### Added

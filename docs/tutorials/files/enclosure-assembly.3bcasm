@@ -1,0 +1,260 @@
+{
+  "format": "3bcad-assembly",
+  "version": 1,
+  "name": "enclosure-assembly",
+  "units": {
+    "system": "Mmgs",
+    "decimals": 2
+  },
+  "properties": [],
+  "contents": {
+    "components": [
+      {
+        "id": 0,
+        "name": "enclosure<1>",
+        "file": "enclosure.3bcad",
+        "pose": {
+          "r": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "t": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "fixed": true
+      },
+      {
+        "id": 1,
+        "name": "enclosure-lid<1>",
+        "file": "enclosure-lid.3bcad",
+        "pose": {
+          "r": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              -1.0,
+              -1.2246467991473532e-16
+            ],
+            [
+              0.0,
+              1.2246467991473532e-16,
+              -1.0
+            ]
+          ],
+          "t": [
+            0.0,
+            0.0,
+            32.0
+          ]
+        },
+        "fixed": false
+      }
+    ],
+    "mates": [
+      {
+        "name": "Coincident1",
+        "kind": "Coincident",
+        "a": {
+          "component": 0,
+          "leaf": 0,
+          "face": {
+            "tag": {
+              "feature": 1,
+              "instance": 0,
+              "region": 0,
+              "face": "End"
+            },
+            "index": 0,
+            "twins": 1
+          }
+        },
+        "b": {
+          "component": 1,
+          "leaf": 0,
+          "face": {
+            "tag": {
+              "feature": 1,
+              "instance": 0,
+              "region": 0,
+              "face": "End"
+            },
+            "index": 0,
+            "twins": 1
+          }
+        },
+        "value": 0.0,
+        "flip": false,
+        "lock": {
+          "r": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              -1.0,
+              -1.2246467991473532e-16
+            ],
+            [
+              0.0,
+              1.2246467991473532e-16,
+              -1.0
+            ]
+          ],
+          "t": [
+            0.0,
+            0.0,
+            32.0
+          ]
+        }
+      },
+      {
+        "name": "Coincident2",
+        "kind": "Coincident",
+        "a": {
+          "component": 0,
+          "leaf": 0,
+          "face": {
+            "tag": {
+              "feature": 1,
+              "instance": 0,
+              "region": 0,
+              "face": {
+                "Side": 1
+              }
+            },
+            "index": 1,
+            "twins": 2
+          }
+        },
+        "b": {
+          "component": 1,
+          "leaf": 0,
+          "face": {
+            "tag": {
+              "feature": 1,
+              "instance": 0,
+              "region": 0,
+              "face": {
+                "Side": 1
+              }
+            },
+            "index": 0,
+            "twins": 1
+          }
+        },
+        "value": 0.0,
+        "flip": true,
+        "lock": {
+          "r": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              -1.0,
+              -1.2246467991473532e-16
+            ],
+            [
+              0.0,
+              1.2246467991473532e-16,
+              -1.0
+            ]
+          ],
+          "t": [
+            0.0,
+            0.0,
+            32.0
+          ]
+        }
+      },
+      {
+        "name": "Coincident3",
+        "kind": "Coincident",
+        "a": {
+          "component": 0,
+          "leaf": 0,
+          "face": {
+            "tag": {
+              "feature": 1,
+              "instance": 0,
+              "region": 0,
+              "face": {
+                "Side": 0
+              }
+            },
+            "index": 0,
+            "twins": 2
+          }
+        },
+        "b": {
+          "component": 1,
+          "leaf": 0,
+          "face": {
+            "tag": {
+              "feature": 1,
+              "instance": 0,
+              "region": 0,
+              "face": {
+                "Side": 2
+              }
+            },
+            "index": 0,
+            "twins": 1
+          }
+        },
+        "value": 0.0,
+        "flip": true,
+        "lock": {
+          "r": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              -1.0,
+              -1.2246467991473532e-16
+            ],
+            [
+              0.0,
+              1.2246467991473532e-16,
+              -1.0
+            ]
+          ],
+          "t": [
+            0.0,
+            0.0,
+            32.0
+          ]
+        }
+      }
+    ],
+    "explode": [],
+    "next_id": 2
+  }
+}
