@@ -410,7 +410,7 @@ pub fn variable_fillet(
 
 /// How the radius continues past the ends of the edge, where the tool is outside the part.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RunOut {
+pub(crate) enum RunOut {
     /// Keeps the end slope, clipped at the floor.
     Clipped,
     /// Keeps the end slope, easing off smoothly below the floor.
@@ -426,7 +426,7 @@ enum RunOut {
 /// end slope, down to half the smallest radius, so the tool has no kink where it crosses the face at
 /// that end. A kink makes the interpolated tool overshoot, and truck then often cannot intersect it
 /// with the faces. Past the ends the tool is outside the part, so `run_out` never changes the result.
-fn radius_law(points: &[[f64; 2]], run_out: RunOut) -> impl Fn(f64) -> f64 + '_ {
+pub(crate) fn radius_law(points: &[[f64; 2]], run_out: RunOut) -> impl Fn(f64) -> f64 + '_ {
     let n = points.len();
     let floor = 0.5 * points.iter().map(|r| r[1]).fold(f64::INFINITY, f64::min);
     let secant = |i: usize| (points[i + 1][1] - points[i][1]) / (points[i + 1][0] - points[i][0]).max(1e-12);
