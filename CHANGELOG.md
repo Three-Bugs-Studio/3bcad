@@ -16,6 +16,8 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 - Fillet selection (#167): a fillet keeps the faces and features it was given and rounds all their edges
   after every change. **Select loop** picks the edges round a face.
 - Multiple radius fillet (#168): any edge of a fillet can have its own radius, which equations can drive.
+- Sample files for the enclosure tutorial (#173): the finished box, lid, assembly and a 3MF ready for the
+  slicer, linked from the [tutorial](docs/tutorials/enclosure.md).
 
 ### Fixed
 
