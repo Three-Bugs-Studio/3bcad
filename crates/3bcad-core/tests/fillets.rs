@@ -267,8 +267,7 @@ fn a_part_saved_without_setbacks_still_opens() {
     assert!((volume(&PartDocument::from_json(&text).unwrap()) - volume(&doc)).abs() < 1e-3);
 }
 
-/// A corner and a plain edge far from it in one fillet: the corner is built directly, the edge by
-/// its own tool.
+/// A corner and a plain edge far from it in one fillet.
 #[test]
 fn a_corner_and_a_lone_edge() {
     let (mut doc, _) = block();
@@ -285,6 +284,79 @@ fn a_corner_and_a_lone_edge() {
     let want = 6000.0 - q * (30.0 + 20.0 + 10.0 - 3.0 * r) - ball - q * 10.0;
     let v = volume(&doc);
     assert!((v - want).abs() < 0.3, "{v} vs {want}");
+}
+
+#[test]
+fn plain_fillets_close_in_a_fine_mesh() {
+    for r in [1.0, 3.0] {
+        for count in [1, 2] {
+            let (mut doc, _) = block();
+            let mut picks = edges(&doc, |e| (e.mid[0] - 15.0).abs() < 1e-6 && e.mid[2] > 9.9);
+            assert_eq!(picks.len(), 2);
+            picks.truncate(count);
+            doc.edit(|h| h.add(fillet(picks, r)).unwrap());
+            near(volume(&doc), 6000.0 - off(r, 30.0 * count as f64));
+        }
+    }
+}
+
+#[test]
+fn a_fillet_ends_at_a_round_notch() {
+    // As large as the notch, the wall of which it could also meet on the far side.
+    let (mut doc, _) = block();
+    let mut hole = Sketch::default();
+    let c = hole.add_point(12.0, 1.0);
+    hole.add_circle(c, 3.0);
+    let top = Plane {
+        origin: [0.0, 0.0, 10.0],
+        ..Plane::TOP
+    };
+    doc.edit(|h| {
+        let s = h.add_sketch(hole, top);
+        h.add(FeatureKind::Extrude(Extrude::cut(s, 10.0))).unwrap()
+    });
+    let sharp = volume(&doc);
+    let picks = edges(&doc, |e| e.mid[0] < 9.0 && e.mid[1].abs() < 1e-6 && e.mid[2] > 9.9);
+    assert_eq!(picks.len(), 1);
+    let r = 3.0f64;
+    doc.edit(|h| h.add(fillet(picks, r)).unwrap());
+    let strip = |y: f64| (r - (r * r - (r - y).powi(2)).sqrt()) * (12.0 - (9.0 - (y - 1.0).powi(2)).sqrt());
+    let want: f64 = (0..3000).map(|i| strip((i as f64 + 0.5) / 1000.0) / 1000.0).sum();
+    near(sharp - volume(&doc), want);
+}
+
+/// Shell replays the tools of the features before it.
+#[test]
+fn a_part_with_chamfered_edges_can_be_shelled() {
+    let (mut doc, _) = block();
+    let picks = edges(&doc, |e| (e.mid[2] - 5.0).abs() < 1e-6);
+    assert_eq!(picks.len(), 4);
+    let d = 2.0;
+    doc.edit(|h| {
+        h.add(FeatureKind::Chamfer {
+            edges: picks,
+            kind: ChamferKind::EqualDistance,
+            d1: d,
+            d2: d,
+            angle: 0.0,
+            flip: false,
+        })
+        .unwrap()
+    });
+    let solid = volume(&doc);
+    near(solid, 6000.0 - d * d / 2.0 * 40.0);
+    let open = facing(&doc, [0.0, 0.0, -1.0]);
+    doc.edit(|h| {
+        h.add(FeatureKind::Shell {
+            faces: vec![open],
+            thickness: 1.0,
+            outward: false,
+        })
+        .unwrap()
+    });
+    // The walls are 1 mm thick at the chamfers too.
+    let inner = d - (2.0 - 2f64.sqrt());
+    near(volume(&doc), solid - (28.0 * 18.0 - 2.0 * inner * inner) * 9.0);
 }
 
 const GENTLE: [[f64; 2]; 2] = [[44.0, 8.0], [37.0, 17.0]];

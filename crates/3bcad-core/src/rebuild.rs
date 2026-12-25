@@ -1379,8 +1379,9 @@ impl Eval {
 
     /// Builds edges directly into the body and takes them out of `picked`. First the ones the tools of
     /// `edge_tools` cannot do: profiles other than circular, rounded edges meeting three or more at a corner, edges along splines
-    /// and where curved faces cross, and whatever is connected to them. Then other edges that meet,
-    /// where the tools often leave gaps; those are left to the tools if they cannot be built.
+    /// and where curved faces cross, and whatever is connected to them. Then the others but whole
+    /// circles, one connected group at a time, as the tools often leave gaps; a group that cannot be
+    /// built is left to the tools.
     fn blend_corners(
         &mut self,
         picked: &mut Vec<(usize, usize, Treatment)>,
@@ -1394,11 +1395,12 @@ impl Eval {
             .iter()
             .map(|s| Ok((self.resolve_vertex(&s.vertex)?, self.resolve_edge(&s.edge)?, s.distance)))
             .collect::<Result<_>>()?;
-        for (must, b) in [true, false]
+        let mut left: Vec<(usize, usize, Treatment)> = Vec::new();
+        let mut todo: Vec<_> = [false, true]
             .into_iter()
             .flat_map(|must| (0..self.s.bodies.len()).map(move |b| (must, b)))
-            .collect::<Vec<_>>()
-        {
+            .collect();
+        while let Some(&(must, b)) = todo.last() {
             let body = &self.s.bodies[b];
             let topo = body.topo.clone();
             let mut at: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -1420,11 +1422,14 @@ impl Eval {
                                 || meeting.iter().any(|(_, m)| m.contains(&e))
                         } else {
                             // `edge_tools` rounds whole circles exactly.
-                            topo.edges[e].vertices.iter().any(|v| at[v].len() > 1) && !edge_ops::full_circle(&topo, e)
+                            !edge_ops::full_circle(&topo, e)
                         }
                 })
                 .map(|p| p.1)
                 .collect();
+            if !must {
+                direct.truncate(1);
+            }
             let mut i = 0;
             while i < direct.len() {
                 for v in topo.edges[direct[i]].vertices {
@@ -1437,6 +1442,7 @@ impl Eval {
                 i += 1;
             }
             if direct.is_empty() {
+                todo.pop();
                 continue;
             }
             let mut corners = Vec::new();
@@ -1468,20 +1474,54 @@ impl Eval {
                 })
                 .collect();
             let blended = match blend::blend(&body.solid, &topo, &picks) {
-                Err(_) if !must => continue,
+                Err(_) if !must => {
+                    left.extend(picked.extract_if(.., |p| p.0 == b && direct.contains(&p.1)));
+                    continue;
+                }
                 done => done?,
             };
-            self.take_blend(b, blended);
+            let tools: Result<Vec<_>> = picks
+                .iter()
+                .map(|p| edge_ops::edge_tool(&topo, p.edge, p.treatment, flip))
+                .collect();
+            match tools {
+                Ok(tools) if !must => self.take_blend_as(b, blended.solid, tools)?,
+                _ => self.take_blend(b, blended),
+            }
             picked.retain(|&(pb, e, _)| pb != b || !direct.contains(&e));
             // The other edges are untouched, but the new body counts them differently.
             let now = self.s.bodies[b].topo.clone();
-            for (_, e, _) in picked.iter_mut().filter(|p| p.0 == b) {
+            for (_, e, _) in picked.iter_mut().chain(&mut left).filter(|p| p.0 == b) {
                 let far = |k: &usize| norm(sub(now.edges[*k].mid, topo.edges[*e].mid));
                 *e = (0..now.edges.len())
                     .min_by(|x, y| far(x).total_cmp(&far(y)))
                     .ok_or_else(|| anyhow!("an edge is gone"))?;
             }
         }
+        picked.append(&mut left);
+        Ok(())
+    }
+
+    /// Puts a blended solid in place of body `b` as if `tools` had cut it: Shell, Draft and patterns
+    /// replay them, and saved parts name the new faces after theirs.
+    fn take_blend_as(&mut self, b: usize, solid: Solid, tools: Vec<edge_ops::EdgeTool>) -> Result<()> {
+        let old = self.s.bodies[b].clone();
+        let mut csg = old.csg.clone();
+        let mut pieces = Vec::new();
+        for et in tools {
+            let step = Step {
+                feature: self.id,
+                instance: 0,
+                op: if et.add { OpKind::Add } else { OpKind::Sub },
+                tool: et.tool,
+            };
+            pieces.extend(self.tool_bodies(&step.tool, step.instance)?);
+            csg.push(step.clone());
+            self.s.ops.entry(self.id).or_default().push(step);
+        }
+        let mut src: Vec<(&Topology, &[FaceTag])> = vec![(&old.topo, &old.tags)];
+        src.extend(pieces.iter().map(|(_, topo, tags)| (&**topo, &tags[..])));
+        self.s.bodies[b] = self.make_body(solid, &src, csg);
         Ok(())
     }
 
@@ -1489,7 +1529,8 @@ impl Eval {
     fn take_blend(&mut self, b: usize, blended: blend::Blended) {
         let old = self.s.bodies[b].tags.clone();
         self.direct(b, blended.solid);
-        let mut new = 0;
+        // Not the names of a group of edges built before this one.
+        let mut new = old.iter().filter(|t| t.feature == self.id).count();
         self.s.bodies[b].tags = blended
             .from
             .iter()

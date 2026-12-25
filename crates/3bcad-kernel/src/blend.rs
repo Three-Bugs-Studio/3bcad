@@ -262,9 +262,11 @@ impl Surf {
     }
 
     fn near(&self, p: P3, hint: Option<[f64; 2]>) -> Option<[f64; 2]> {
-        let hint = hint.map_or(SPHint2D::None, |h| SPHint2D::Parameter(h[0], h[1]));
-        let found = self.s.search_nearest_parameter(pt(p), hint, 100);
-        found.map(|(u, v)| [u, v])
+        let search = |hint| self.s.search_nearest_parameter(pt(p), hint, 100).map(|(u, v)| [u, v]);
+        let off = |uv: [f64; 2]| norm(sub(self.at(uv), p));
+        // From a hint the search can end on the far side of a round face, the farthest point.
+        hint.and_then(|h| search(SPHint2D::Parameter(h[0], h[1])).filter(|&uv| off(uv) <= off(h) + 1e-9))
+            .or_else(|| search(SPHint2D::None))
     }
 
     /// How curved the surface is at `uv` along the unit tangent `d`; positive when it bends to its
