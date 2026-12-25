@@ -1,6 +1,7 @@
 /target
 *.stl
 *.3mf
+!/docs/tutorials/files/*.3mf
 *.step
 !crates/3bcad-io/tests/data/*.step
 .pudo/

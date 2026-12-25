@@ -5,14 +5,18 @@
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::path::Path;
 
+use threebcad_core::assembly::MateFace;
 use threebcad_core::rebuild::stable_plane;
 use threebcad_core::*;
 use threebcad_kernel::mass::mass_properties;
+use threebcad_kernel::mate::{MateKind, Pose};
 use threebcad_kernel::mesher::{print_mesh, print_mesh_within, PrintMesh};
 use threebcad_kernel::topology::{EdgeCurve, TopoFace};
 use threebcad_kernel::Plane;
-use threebcad_sketch::Sketch;
+use threebcad_sketch::inference::Snap;
+use threebcad_sketch::{Constraint, Sketch, Status};
 
 /// The 3D Print tab's default export quality ("Fine"): what Export STL / 3MF write.
 fn export_meshes(doc: &PartDocument) -> Vec<PrintMesh> {
@@ -75,12 +79,40 @@ fn polygon(points: &[[f64; 2]]) -> Sketch {
     s
 }
 
-/// Center Rectangle on the origin.
-fn center_rect(s: &mut Sketch, w: f64, h: f64) {
-    let p = [[-w, -h], [w, -h], [w, h], [-w, h]].map(|[x, y]| s.add_point(x / 2.0, y / 2.0));
-    for i in 0..4 {
-        s.add_line(p[i], p[(i + 1) % 4]);
-    }
+/// Center Rectangle on the origin, its bottom and right-hand lines dimensioned.
+fn center_rect(w: f64, h: f64) -> Sketch {
+    let mut s = Sketch::default();
+    let c = Snap::Origin([0.0, 0.0]).place(&mut s);
+    let k = s.add_point(w / 2.0, h / 2.0);
+    let l = s.add_center_rectangle(c, k).unwrap();
+    let (a, b) = s.entity(l[0]).endpoints().unwrap();
+    s.constrain(Constraint::HorizontalDistance(a, b, w));
+    let (a, b) = s.entity(l[1]).endpoints().unwrap();
+    s.constrain(Constraint::VerticalDistance(a, b, h));
+    fully_defined(s)
+}
+
+/// A circle dimensioned `d` across, its center dimensioned from the origin (or on it).
+fn hole(at: [f64; 2], d: f64) -> Sketch {
+    let mut s = Sketch::default();
+    let o = Snap::Origin([0.0, 0.0]).place(&mut s);
+    let c = if at == [0.0, 0.0] {
+        o
+    } else {
+        let c = s.add_point(at[0], at[1]);
+        s.constrain(Constraint::VerticalDistance(o, c, at[1]));
+        s.constrain(Constraint::HorizontalDistance(o, c, at[0]));
+        c
+    };
+    let e = s.add_circle(c, d / 2.0);
+    s.constrain(Constraint::Diameter(e, d));
+    fully_defined(s)
+}
+
+fn fully_defined(mut s: Sketch) -> Sketch {
+    assert!(s.solve().converged);
+    assert_eq!(s.analyze().status, Status::FullyDefined);
+    s
 }
 
 /// Circles on the origin, as one sketch (a ring when there are two).
@@ -239,13 +271,10 @@ fn tutorial_phone_stand() {
 /// The holes are Extruded Cuts: Hole Wizard holes export with open edges (see the guide's
 /// troubleshooting page), and a boss sketched as a hollow rectangle fails, so the lip is a block
 /// and a pocket.
-#[test]
-fn tutorial_enclosure_with_lid() {
+fn enclosure() -> (PartDocument, PartDocument) {
     let mut box_ = PartDocument::new("enclosure");
     box_.edit(|h| {
-        let mut s = Sketch::default();
-        center_rect(&mut s, 80.0, 60.0);
-        let s = h.add_sketch(s, Plane::TOP);
+        let s = h.add_sketch(center_rect(80.0, 60.0), Plane::TOP);
         extrude(h, s, 30.0);
     });
     let top = face(&box_, |f| is_flat(f, [0.0, 0.0, 1.0], 30.0));
@@ -263,7 +292,7 @@ fn tutorial_enclosure_with_lid() {
     // a blind cut 10 deep that ends in the air inside.
     let (plane, on) = face_plane(&box_, face_index(&box_, |f| is_flat(f, [0.0, -1.0, 0.0], 30.0)));
     box_.edit(|h| {
-        let s = h.add_sketch_on(Sketch::circle([20.0, 15.0], 5.5), plane, on).unwrap();
+        let s = h.add_sketch_on(hole([20.0, 15.0], 11.0), plane, on).unwrap();
         h.add(FeatureKind::Extrude(Extrude::cut(s, 10.0))).unwrap();
     });
     ok(&box_);
@@ -292,24 +321,19 @@ fn tutorial_enclosure_with_lid() {
     assert_watertight(&export_meshes(&box_));
 
     let mut lid = PartDocument::new("enclosure-lid");
-    let rect = |w: f64, h: f64| {
-        let mut s = Sketch::default();
-        center_rect(&mut s, w, h);
-        s
-    };
     lid.edit(|h| {
-        let s = h.add_sketch(rect(80.0, 60.0), Plane::TOP);
+        let s = h.add_sketch(center_rect(80.0, 60.0), Plane::TOP);
         extrude(h, s, 2.0);
     });
     let (plane, on) = face_plane(&lid, face_index(&lid, |f| is_flat(f, [0.0, 0.0, 1.0], 2.0)));
     lid.edit(|h| {
         // The box's 76 x 56 opening.
-        let s = h.add_sketch_on(rect(76.0, 56.0), plane, on).unwrap();
+        let s = h.add_sketch_on(center_rect(76.0, 56.0), plane, on).unwrap();
         extrude(h, s, 4.0);
     });
     let (plane, on) = face_plane(&lid, face_index(&lid, |f| is_flat(f, [0.0, 0.0, 1.0], 6.0)));
     lid.edit(|h| {
-        let s = h.add_sketch_on(rect(72.0, 52.0), plane, on).unwrap();
+        let s = h.add_sketch_on(center_rect(72.0, 52.0), plane, on).unwrap();
         let mut e = Extrude::cut(s, 10.0);
         e.end = End::Blind(4.0);
         h.add(FeatureKind::Extrude(e)).unwrap();
@@ -322,7 +346,7 @@ fn tutorial_enclosure_with_lid() {
         }),
     );
     lid.edit(|h| {
-        let s = h.add_sketch_on(Sketch::circle([0.0, 0.0], 2.75), plane, on).unwrap();
+        let s = h.add_sketch_on(hole([0.0, 0.0], 5.5), plane, on).unwrap();
         let mut e = Extrude::cut(s, 10.0);
         e.end = End::ThroughAll;
         h.add(FeatureKind::Extrude(e)).unwrap();
@@ -373,6 +397,104 @@ fn tutorial_enclosure_with_lid() {
     let (lo, hi) = bbox(&lid);
     assert!(near(lo[2], 0.0, 1e-6) && near(hi[2], 6.0, 1e-6) && near(hi[0], 40.0, 1e-6));
     assert_watertight(&export_meshes(&lid));
+    (box_, lid)
+}
+
+#[test]
+fn tutorial_enclosure_with_lid() {
+    enclosure();
+}
+
+/// The files the enclosure tutorial links to, in `docs/tutorials/files/`. After a change to the
+/// tutorial, write them again with
+/// `UPDATE_SAMPLES=1 cargo test -p threebcad-core --test tutorials samples`.
+#[test]
+fn enclosure_samples_open_and_match_the_tutorial() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/tutorials/files");
+    if std::env::var_os("UPDATE_SAMPLES").is_some() {
+        write_samples(&dir);
+    }
+    let shell = 80.0 * 60.0 * 30.0 - 76.0 * 56.0 * 28.0 - PI * 5.5 * 5.5 * 2.0;
+    let cover = 80.0 * 60.0 * 2.0 + (75.7 * 55.7 - 72.0 * 52.0) * 4.0 - PI * 2.75 * 2.75 * 2.0;
+    for (file, expected) in [("enclosure.3bcad", shell), ("enclosure-lid.3bcad", cover)] {
+        let doc = PartDocument::open(&dir.join(file)).unwrap();
+        ok(&doc);
+        let v = vol(&doc);
+        assert!(near(v, expected, 2e-4 * expected), "{file}: {v} vs {expected}");
+    }
+
+    let asm = AssemblyDocument::open(&dir.join("enclosure-assembly.3bcasm")).unwrap();
+    assert!(asm.problems().is_empty(), "{:?}", asm.problems());
+    let leaves = asm.leaves();
+    assert_eq!(leaves.len(), 2);
+    // The lid is upside down on the rim: its outside is 2 mm above the box, its lip 4 mm inside.
+    let z = |z: f64| leaves[1].pose.apply([0.0, 0.0, z])[2];
+    assert!(
+        near(z(0.0), 32.0, 1e-5) && near(z(6.0), 26.0, 1e-5),
+        "{:?}",
+        leaves[1].pose
+    );
+    assert!(asm.interferences().is_empty());
+
+    let print = threebcad_io::read_mesh(&dir.join("enclosure.3mf")).unwrap();
+    let v = mass_properties(std::slice::from_ref(&print)).volume;
+    assert!(
+        near(v, shell + cover, 1e-3 * (shell + cover)),
+        "{v} vs {}",
+        shell + cover
+    );
+    assert!(print.vertices.iter().all(|p| p[2] > -1e-6), "below the bed");
+    assert_watertight(&[print]);
+}
+
+fn write_samples(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    let (mut box_, mut lid) = enclosure();
+    let files = [dir.join("enclosure.3bcad"), dir.join("enclosure-lid.3bcad")];
+    box_.save(&files[0]).unwrap();
+    lid.save(&files[1]).unwrap();
+
+    // The lid turned over onto the box: rim to plate, and two pairs of outside walls flush.
+    let mut asm = AssemblyDocument::new("enclosure-assembly");
+    let [a, b] = files.map(|f| asm.insert(&f).unwrap());
+    asm.set_pose(
+        b,
+        Pose::at([0.0, 0.0, 32.0]).rotated([PI, 0.0, 0.0], [0.0, 0.0, 32.0]),
+        None,
+    );
+    let on = |doc: &PartDocument, component, normal, at| MateFace {
+        component,
+        leaf: 0,
+        face: face(doc, |f| {
+            is_flat(f, normal, at) && f.tris.iter().flatten().any(|p| p[0].abs() > 39.0)
+        }),
+    };
+    for (on_box, on_lid) in [
+        (([0.0, 0.0, 1.0], 30.0), ([0.0, 0.0, 1.0], 2.0)),
+        (([1.0, 0.0, 0.0], 40.0), ([1.0, 0.0, 0.0], 40.0)),
+        (([0.0, -1.0, 0.0], 30.0), ([0.0, 1.0, 0.0], 30.0)),
+    ] {
+        let (p, q) = (on(&box_, a, on_box.0, on_box.1), on(&lid, b, on_lid.0, on_lid.1));
+        asm.add_mate(MateKind::Coincident, p, q).unwrap();
+    }
+    asm.save(&dir.join("enclosure-assembly.3bcasm")).unwrap();
+
+    // Both as they print, side by side in the middle of a 220 mm bed.
+    let mut meshes = [export_meshes(&box_).remove(0), export_meshes(&lid).remove(0)];
+    for (mesh, y) in meshes.iter_mut().zip([77.5, 142.5]) {
+        for v in &mut mesh.vertices {
+            *v = [v[0] + 110.0, v[1] + y, v[2]];
+        }
+    }
+    let material = box_.material();
+    let info = threebcad_io::threemf::Info {
+        title: "enclosure".into(),
+        material: material.name.clone(),
+        color: material.color,
+        ..Default::default()
+    };
+    let objects = [("enclosure", &meshes[0]), ("enclosure-lid", &meshes[1])];
+    threebcad_io::write_3mf(&dir.join("enclosure.3mf"), &objects, &info).unwrap();
 }
 
 /// Bottle cap: a hexagon (Ø32 across the corners) 18 tall, shelled 3 mm with the top face removed;
