@@ -687,13 +687,23 @@ impl Eval {
     fn variable_fillet(&mut self, edge: &crate::naming::EdgeRef, radii: &[[f64; 2]]) -> Result<()> {
         let (b, e) = self.resolve_edge(edge)?;
         let topo = self.s.bodies[b].topo.clone();
-        let (start, dir) = match topo.edges[e].curve {
-            EdgeCurve::Line { a, b } => (a, unit(sub(b, a))),
-            _ => bail!("a variable fillet needs a straight edge"),
+        if edge_ops::full_circle(&topo, e) {
+            self.s.rims.insert(self.id);
+        }
+        let first = match blend::variable_fillet(&self.s.bodies[b].solid, &topo, e, radii) {
+            Ok(blended) => {
+                self.take_blend(b, blended);
+                return Ok(());
+            }
+            Err(err) => err,
         };
+        // Straight edges with ends that cannot be built directly: a tool may still do.
+        let EdgeCurve::Line { a, b: end } = topo.edges[e].curve else {
+            return Err(first);
+        };
+        let (start, dir) = (a, unit(sub(end, a)));
         let plane = Plane::from_origin_normal(start, dir);
         // truck accepts some builds of the same tool and not others: try each in turn.
-        let mut last = None;
         for attempt in 0..edge_ops::VARIABLE_FILLET_TRIES {
             let (solid, add) = edge_ops::variable_fillet(&topo, e, radii, attempt)?;
             let shape = Shape::new(vec![solid], plane, |_| ToolFace::Side(0));
@@ -708,13 +718,10 @@ impl Eval {
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("the geometry kernel could not compute this fillet")));
             match result {
                 Ok(()) => return Ok(()),
-                Err(err) => {
-                    self.s.bodies = before;
-                    last = Some(err);
-                }
+                Err(_) => self.s.bodies = before,
             }
         }
-        Err(last.expect("at least one attempt"))
+        Err(first)
     }
 
     fn face_fillet(&mut self, a: &[crate::naming::FaceRef], b: &[crate::naming::FaceRef], radius: f64) -> Result<()> {
@@ -737,7 +744,7 @@ impl Eval {
             !picked.is_empty(),
             "the two face sets do not meet along an edge (fillets across a gap are not supported yet)"
         );
-        self.blend_corners(&mut picked, false, &[])?;
+        self.blend_corners(&mut picked, false, &[], blend::Profile::Circular)?;
         self.edge_tools(picked, false)
     }
 
