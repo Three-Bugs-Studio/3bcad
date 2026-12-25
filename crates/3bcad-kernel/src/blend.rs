@@ -16,10 +16,22 @@ use anyhow::{anyhow, bail, ensure, Result};
 use nalgebra::{DMatrix, DVector};
 use truck_modeling::*;
 
-use crate::edge_ops::Treatment;
+use crate::edge_ops::{full_circle, radius_law, same_circle, RunOut, Treatment};
 use crate::round::oriented;
 use crate::skin::{arc_piece, through, Piece};
 use crate::topology::{cross, dot, norm, sub, unit, EdgeCurve, Topology, P3};
+
+/// The shape of a fillet across the edge. All of them touch the faces where the ball of the fillet's
+/// radius does.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Profile {
+    #[default]
+    Circular,
+    /// `rho` is how far the curve goes from the chord (0) to the corner (1).
+    Conic { rho: f64 },
+    /// As curved as each face where it meets it.
+    Curvature,
+}
 
 /// One edge to round or bevel.
 #[derive(Clone, Debug)]
@@ -29,6 +41,8 @@ pub struct Pick {
     pub treatment: Treatment,
     /// Swaps which face gets a chamfer's `d1`.
     pub flip: bool,
+    /// The shape of a fillet; chamfers have none.
+    pub profile: Profile,
     /// Where the blend stops short of a corner patch: distance from each of the edge's vertices.
     pub setback: [f64; 2],
 }
@@ -58,18 +72,50 @@ fn along(p: P3, d: P3, s: f64) -> P3 {
 
 /// The curve through `f` on 0..1.
 fn smooth(f: impl Fn(f64) -> Result<P3>) -> Result<Curve> {
-    const N: usize = 48;
-    let params: Vec<f64> = (0..=N).map(|i| i as f64 / N as f64).collect();
-    let points = params
-        .iter()
-        .map(|&s| f(s).map(|p| vec![[p[0], p[1], p[2], 1.0]]))
-        .collect::<Result<Vec<_>>>()?;
-    let (knots, mut cols) = through(&params, &points)?;
-    Ok(Piece {
-        cps: cols.remove(0),
-        knots,
+    let mut n = 48;
+    let mut points = (0..=n).map(|i| f(i as f64 / n as f64)).collect::<Result<Vec<_>>>()?;
+    loop {
+        let params: Vec<f64> = (0..=n).map(|i| i as f64 / n as f64).collect();
+        let values: Vec<_> = points.iter().map(|p| vec![[p[0], p[1], p[2], 1.0]]).collect();
+        let (knots, mut cols) = through(&params, &values)?;
+        let piece = Piece {
+            cps: cols.remove(0),
+            knots,
+        };
+        let between = (0..n)
+            .map(|i| f((i as f64 + 0.5) / n as f64))
+            .collect::<Result<Vec<_>>>()?;
+        let off = |(i, p): (usize, &P3)| norm(sub(piece.eval((i as f64 + 0.5) / n as f64), *p));
+        if n >= 384 || between.iter().enumerate().map(off).fold(0.0, f64::max) < 2e-6 {
+            return Ok(piece.curve());
+        }
+        // A sharp profile turns quickly in its middle.
+        points = points[..n]
+            .iter()
+            .zip(&between)
+            .flat_map(|(a, b)| [*a, *b])
+            .chain([points[n]])
+            .collect();
+        n *= 2;
     }
-    .curve())
+}
+
+/// Parameters of `n` + 1 points spread evenly along a section, whose own are denser where it is sharp.
+fn evenly(p: &Piece, n: usize) -> Vec<f64> {
+    const FINE: usize = 1024;
+    let points: Vec<P3> = (0..=FINE).map(|i| p.eval(i as f64 / FINE as f64)).collect();
+    let mut length = vec![0.0];
+    for w in points.windows(2) {
+        length.push(length[length.len() - 1] + norm(sub(w[1], w[0])));
+    }
+    (0..=n)
+        .map(|i| {
+            let want = length[FINE] * i as f64 / n as f64;
+            let k = length.partition_point(|&l| l < want).clamp(1, FINE);
+            let f = (want - length[k - 1]) / (length[k] - length[k - 1]).max(1e-300);
+            (k as f64 - 1.0 + f.min(1.0)) / FINE as f64
+        })
+        .collect()
 }
 
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -221,6 +267,20 @@ impl Surf {
         found.map(|(u, v)| [u, v])
     }
 
+    /// How curved the surface is at `uv` along the unit tangent `d`; positive when it bends to its
+    /// normal. `h` is the length to measure it over.
+    fn bend(&self, uv: [f64; 2], d: P3, h: f64) -> f64 {
+        if let Surface::Plane(_) = self.s {
+            return 0.0;
+        }
+        let (q, n) = (self.at(uv), self.normal(uv));
+        let off = |h: f64| {
+            let p = along(q, d, h);
+            self.near(p, Some(uv)).map_or(0.0, |x| dot(sub(self.at(x), q), n))
+        };
+        (off(h) + off(-h)) / (h * h)
+    }
+
     /// Parameter steps that move a point about `d`.
     fn steps(&self, uv: [f64; 2], d: f64) -> [f64; 2] {
         let c = self.inside(uv);
@@ -234,7 +294,7 @@ struct Section {
     piece: Piece,
     /// Outward normals of the faces at the contacts.
     normals: [P3; 2],
-    /// The ball's center (fillets).
+    /// The ball's center (circular fillets).
     center: Option<P3>,
 }
 
@@ -375,6 +435,16 @@ struct Full {
     edge: EdgeID,
 }
 
+/// A radius that changes along a chain.
+struct Law {
+    /// [position 0..1, radius], sorted. Round a rim they run over a turn before and after it too.
+    points: Vec<[f64; 2]>,
+    /// A rim's center, and its directions at 0 and a quarter turn; positions are angles from there.
+    around: Option<[P3; 3]>,
+    /// The chain runs against the edge's own direction.
+    back: bool,
+}
+
 /// Edges that continue one another. Stations on it are lengths from its start.
 struct Chain {
     links: Vec<Link>,
@@ -382,7 +452,10 @@ struct Chain {
     joints: Vec<f64>,
     closed: bool,
     convex: bool,
+    /// With a `law`, the largest radius.
     treatment: Treatment,
+    profile: Profile,
+    law: Option<Law>,
     /// For each side, where the contact crosses from the face of link k − 1 to that of link k
     /// (k = 0..=links); the ends of an open chain are open.
     breaks: [Vec<f64>; 2],
@@ -420,6 +493,24 @@ impl Chain {
         self.links[k].path.at(local)
     }
 
+    /// What the blend is at `t`.
+    fn treatment(&self, t: f64) -> Treatment {
+        let Some(law) = &self.law else {
+            return self.treatment;
+        };
+        let x = if let Some([center, x, y]) = law.around {
+            let d = sub(self.path(t).0, center);
+            (dot(d, y).atan2(dot(d, x)) / (2.0 * PI)).rem_euclid(1.0)
+        } else if law.back {
+            1.0 - t / self.length()
+        } else {
+            t / self.length()
+        };
+        Treatment::Fillet {
+            radius: radius_law(&law.points, RunOut::Eased)(x),
+        }
+    }
+
     fn face(&self, side: usize, t: f64) -> usize {
         let b = &self.breaks[side];
         let t = if self.closed {
@@ -442,7 +533,8 @@ impl Chain {
         }
         let (p, dir) = self.path(t);
         let s: [&Surf; 2] = faces.map(|f| &body.surfs[f]);
-        let size = self.treatment.size();
+        let treatment = self.treatment(t);
+        let size = treatment.size();
         let lost = || {
             anyhow!(
                 "the size is too large: a {} mm blend does not fit between the faces at {}",
@@ -458,7 +550,7 @@ impl Chain {
             let f = |x: &[f64]| -> Vec<f64> {
                 let uv = [[x[0], x[1]], [x[2], x[3]]];
                 let q = [s[0].at(uv[0]), s[1].at(uv[1])];
-                match self.treatment {
+                match treatment {
                     Treatment::Fillet { radius } => {
                         let c = [0, 1].map(|i| along(q[i], s[i].normal(uv[i]), sign * radius * scale));
                         let d = sub(c[0], c[1]);
@@ -494,7 +586,7 @@ impl Chain {
             };
             let into = [cross(s[0].normal(a), dir), cross(dir, s[1].normal(b))];
             let cos = dot(into[0], into[1]).clamp(-1.0, 1.0);
-            let want = match self.treatment {
+            let want = match treatment {
                 Treatment::Fillet { radius } => [radius * ((1.0 + cos) / (1.0 - cos).max(1e-9)).sqrt(); 2],
                 Treatment::Chamfer { d1, d2 } => [d1, d2],
             };
@@ -521,7 +613,7 @@ impl Chain {
             let mut from = 0.0;
             for scale in [0.1, 0.3, 0.6, 1.0] {
                 let reach = |d: f64| (scale - from) * d;
-                let d = match self.treatment {
+                let d = match treatment {
                     Treatment::Fillet { radius } => [radius / (theta / 2.0).tan(); 2],
                     Treatment::Chamfer { d1, d2 } => [d1, d2],
                 };
@@ -544,7 +636,7 @@ impl Chain {
         let uv = [[x[0], x[1]], [x[2], x[3]]];
         let q = [s[0].at(uv[0]), s[1].at(uv[1])];
         let normals = [s[0].normal(uv[0]), s[1].normal(uv[1])];
-        Ok(match self.treatment {
+        Ok(match treatment {
             Treatment::Chamfer { .. } => Section {
                 piece: Piece::line(q[0], q[1]),
                 normals,
@@ -554,17 +646,39 @@ impl Chain {
                 let c = along(q[0], normals[0], if self.convex { -radius } else { radius });
                 let middle = arc_middle(c, q)
                     .ok_or_else(|| anyhow!("the faces at {} are too close to parallel to round", at(p)))?;
+                // Where the tangents at the contacts meet.
+                let corner: P3 = std::array::from_fn(|i| middle[i] / middle[3]);
+                let on = |p: P3| [p[0], p[1], p[2], 1.0];
+                let conic = |middle| Piece {
+                    cps: vec![on(q[0]), middle, on(q[1])],
+                    knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                };
+                let piece = match self.profile {
+                    Profile::Circular => conic(middle),
+                    Profile::Conic { rho } => {
+                        let w = rho / (1.0 - rho);
+                        conic([corner[0] * w, corner[1] * w, corner[2] * w, w])
+                    }
+                    Profile::Curvature => {
+                        // A quintic: two points from each end set the tangent and the curvature there.
+                        let arm = |i: usize| {
+                            let d = sub(corner, q[i]);
+                            let bend = s[i].bend(uv[i], unit(d), 0.05 * radius);
+                            let a = norm(d) / 3.0;
+                            let second = along(along(q[i], d, 0.5), normals[i], bend * 1.25 * a * a);
+                            [on(along(q[i], d, 1.0 / 3.0)), on(second)]
+                        };
+                        let (a, b) = (arm(0), arm(1));
+                        Piece {
+                            cps: vec![on(q[0]), a[0], a[1], b[1], b[0], on(q[1])],
+                            knots: [[0.0; 6], [1.0; 6]].concat(),
+                        }
+                    }
+                };
                 Section {
-                    piece: Piece {
-                        cps: vec![
-                            [q[0][0], q[0][1], q[0][2], 1.0],
-                            middle,
-                            [q[1][0], q[1][1], q[1][2], 1.0],
-                        ],
-                        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    },
+                    piece,
                     normals,
-                    center: Some(c),
+                    center: (self.profile == Profile::Circular).then_some(c),
                 }
             }
         })
@@ -657,7 +771,7 @@ impl Chain {
             let n = unit(sub(sec.piece.eval(s), c));
             return Ok(if self.convex { n } else { n.map(|v| -v) });
         }
-        let across = sub(sec.piece.end(), sec.piece.start());
+        let across = sub(sec.piece.eval((s + 1e-4).min(1.0)), sec.piece.eval((s - 1e-4).max(0.0)));
         let n = unit(cross(across, self.path(t).1));
         Ok(if dot(n, sec.normals[0]) < 0.0 { n.map(|v| -v) } else { n })
     }
@@ -807,7 +921,9 @@ impl Net {
                 }
                 finer.extend([exact, sec.clone()]);
             }
-            if off < 2e-6 || n >= 256 {
+            // A changing radius has kinks in its curvature, which many more stations would follow.
+            let fit = if chain.law.is_some() { 2e-5 } else { 2e-6 };
+            if off < fit || n >= 256 {
                 // On the inside of a bend tighter than the size, a contact runs backwards.
                 for (i, w) in secs.windows(2).enumerate() {
                     let (p, dir) = chain.path(lerp(lo, hi, (i as f64 + 0.5) / n as f64));
@@ -966,6 +1082,89 @@ pub fn blend(solid: &Solid, topo: &Topology, picks: &[Pick]) -> Result<Blended> 
     b.finish(solid)
 }
 
+/// Rounds `edge` with a radius that changes along it: `radii` are `[position, radius]`, with the
+/// position a fraction of the edge from its start. On a rim the whole circle is rounded and positions
+/// are fractions of a turn from the X direction (Y when the rim faces X), counter-clockwise seen
+/// against the axis it faces.
+pub fn variable_fillet(solid: &Solid, topo: &Topology, edge: usize, radii: &[[f64; 2]]) -> Result<Blended> {
+    ensure!(!radii.is_empty(), "give the fillet at least one radius");
+    ensure!(radii.iter().all(|r| r[1] > 0.0), "fillet radii must be positive");
+    let te = topo
+        .edges
+        .get(edge)
+        .ok_or_else(|| anyhow!("the edge no longer exists"))?;
+    let mut points = radii.to_vec();
+    let mut edges = vec![edge];
+    let mut around = None;
+    if let (EdgeCurve::Circle { center, axis, radius }, true) = (&te.curve, full_circle(topo, edge)) {
+        let same = |e: &usize| {
+            let c = &topo.edges[*e].curve;
+            matches!(c, EdgeCurve::Circle { center: c, radius: r, .. } if same_circle(*c, *r, *center, *radius))
+        };
+        edges.extend((0..topo.edges.len()).filter(|e| *e != edge).filter(same));
+        let most = axis
+            .iter()
+            .fold(0.0, |m: f64, &v| if v.abs() > m.abs() + 1e-6 { v } else { m });
+        let axis = axis.map(|v| v * most.signum());
+        let zero = if axis[0].abs() > 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let x = unit(along(zero, axis, -dot(zero, axis)));
+        around = Some([*center, x, cross(axis, x)]);
+        points.iter_mut().for_each(|p| p[0] = p[0].rem_euclid(1.0));
+    }
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for w in points.windows(2) {
+        ensure!(
+            w[1][0] - w[0][0] > 1e-9 || w[0][1] == w[1][1],
+            "two different radii are given at the same place{}",
+            if around.is_some() {
+                " (0° and 360° are the same on a rim)"
+            } else {
+                ""
+            }
+        );
+    }
+    points.dedup_by(|b, a| b[0] - a[0] <= 1e-9);
+    if around.is_some() {
+        points = [-1.0, 0.0, 1.0]
+            .iter()
+            .flat_map(|turn| points.iter().map(move |p| [p[0] + turn, p[1]]))
+            .collect();
+    }
+    let radius = radii.iter().map(|r| r[1]).fold(0.0, f64::max);
+    let picks: Vec<Pick> = edges
+        .into_iter()
+        .map(|edge| Pick {
+            edge,
+            treatment: Treatment::Fillet { radius },
+            flip: false,
+            profile: Profile::Circular,
+            setback: [0.0; 2],
+        })
+        .collect();
+    let mut b = Builder::new(solid, topo, &picks)?;
+    let start = match te.curve {
+        EdgeCurve::Line { a, .. } => a,
+        _ => topo.vertices[te.vertices[0]],
+    };
+    for c in &mut b.chains {
+        let ends = [c.path(0.0).0, c.path(c.length()).0];
+        let back = norm(sub(ends[1], start)) < norm(sub(ends[0], start));
+        c.law = Some(Law {
+            points: points.clone(),
+            around,
+            back,
+        });
+    }
+    b.split_at_seams()?;
+    b.close_ends(&picks)?;
+    b.close_joints()?;
+    b.finish(solid)
+}
+
 /// Replaces the face `center` by a round tangent to it and to the faces `a` and `b` on both sides.
 pub fn full_round(solid: &Solid, topo: &Topology, [a, center, b]: [usize; 3]) -> Result<Blended> {
     let shape = "the center face must be a strip: one edge along each side face, and one at each end";
@@ -995,6 +1194,7 @@ pub fn full_round(solid: &Solid, topo: &Topology, [a, center, b]: [usize; 3]) ->
         edge: ea,
         treatment: Treatment::Fillet { radius },
         flip: false,
+        profile: Profile::Circular,
         setback: [0.0; 2],
     };
     let mut g = Builder::new(solid, topo, &[pick])?;
@@ -1198,6 +1398,8 @@ impl<'a> Builder<'a> {
                 closed,
                 convex,
                 treatment,
+                profile: p.profile,
+                law: None,
                 breaks: [breaks.clone(), breaks],
                 full: None,
                 known: RefCell::default(),
@@ -1865,8 +2067,15 @@ impl<'a> Builder<'a> {
             .zip(&t)
             .map(|(e, &t)| self.chains[e.chain].section(&self.body, t))
             .collect::<Result<_>>()?;
+        // The ball touches every face at once: a piece of a sphere.
+        let ball = secs[0]
+            .center
+            .filter(|c| tight && secs.iter().all(|s| s.center.is_some_and(|o| norm(sub(o, *c)) < near)));
+        let bevel = tight && matches!(self.chains[ends[0].chain].treatment, Treatment::Chamfer { .. });
+        // `patches` needs an even number of sides, and corners between its spokes.
+        let halves = tight && !bevel && ball.is_none();
         // Contact vertices; in a tight corner two ends share the one on the face between them.
-        let mut rim: Vec<(Edge, [P3; 2])> = Vec::new();
+        let mut rim: Vec<Edge> = Vec::new();
         let mut sides: Vec<Edge> = Vec::new();
         for p in &pairs {
             let [(a, sa), (b, sb)] = p.ends;
@@ -1908,23 +2117,29 @@ impl<'a> Builder<'a> {
         for (k, &e) in ends.iter().enumerate() {
             let j = self.joint_of(e);
             let [a, b] = [0, 1].map(|s| self.contacts[&(e.chain, s, j)].0.clone());
-            let edge = Edge::new(&a, &b, secs[k].piece.curve());
-            // The patch runs along the cap against the blend.
-            let own = if e.last { edge.clone() } else { edge.inverse() };
-            rim.push((own, secs[k].normals));
+            let mut curve = secs[k].piece.curve();
+            let edges = if halves {
+                let middle = builder::vertex(curve.subs(0.5));
+                let second = curve.cut(0.5);
+                vec![Edge::new(&a, &middle, curve), Edge::new(&middle, &b, second)]
+            } else {
+                vec![Edge::new(&a, &b, curve)]
+            };
+            // The patch runs along the cap against the blend, and starts at a middle.
+            rim.extend(edges.iter().rev().map(|x| if e.last { x.clone() } else { x.inverse() }));
+            if !e.last {
+                let n = rim.len();
+                rim[n - edges.len()..].reverse();
+            }
             self.caps.insert(
                 (e.chain, j),
                 Cap {
-                    edges: vec![edge],
+                    edges,
                     span: (t[k], t[k]),
                 },
             );
         }
-        let mut loose: Vec<Edge> = rim
-            .iter()
-            .map(|r| r.0.clone())
-            .chain(sides.iter().map(|e| e.inverse()))
-            .collect();
+        let mut loose: Vec<Edge> = rim.iter().cloned().chain(sides.iter().map(|e| e.inverse())).collect();
         let mut wire = vec![loose.remove(0)];
         while !loose.is_empty() {
             let end = wire.last().expect("not empty").back().id();
@@ -1935,10 +2150,6 @@ impl<'a> Builder<'a> {
             wire.push(loose.remove(i));
         }
         let wire: Wire = wire.into();
-        // The ball touches every face at once: a piece of a sphere.
-        let ball = secs[0]
-            .center
-            .filter(|c| tight && secs.iter().all(|s| s.center.is_some_and(|o| norm(sub(o, *c)) < near)));
         let mean = unit(
             secs.iter()
                 .flat_map(|s| s.normals)
@@ -1951,14 +2162,20 @@ impl<'a> Builder<'a> {
                 .collect();
             let ball = ball_patch(c, &rim).ok_or_else(|| anyhow!("its faces are too sharp for one ball"))?;
             vec![oriented(vec![wire], ball, |_| mean)?]
-        } else if tight && secs.iter().all(|s| s.center.is_none()) {
+        } else if bevel {
             // Chamfers meeting in points: flat when they lie in one plane.
             vec![builder::try_attach_plane(&[wire]).map_err(|_| anyhow!("the chamfers there do not meet in a plane"))?]
         } else {
+            // shortcut: the patch is a height field on a 12 × 12 grid, which cannot follow anything
+            // sharper; refine `fill` for these.
+            let sharp = |e: &End| matches!(self.chains[e.chain].profile, Profile::Conic { rho } if rho > 0.85);
+            ensure!(
+                !ends.iter().any(sharp),
+                "a conic fillet with a rho above 0.85 is too sharp where three edges meet"
+            );
             let mut points = Vec::new();
             for (k, &e) in ends.iter().enumerate() {
-                for i in 0..=24 {
-                    let s = i as f64 / 24.0;
+                for s in evenly(&secs[k].piece, 48) {
                     let n = self.chains[e.chain].normal(&self.body, t[k], s)?;
                     points.push((secs[k].piece.eval(s), n));
                 }
@@ -2468,6 +2685,7 @@ mod tests {
                     edge,
                     treatment,
                     flip: false,
+                    profile: Profile::Circular,
                     setback: [0.0; 2],
                 })
             })
@@ -2539,6 +2757,290 @@ mod tests {
             norm(sub(plane.normal(), n)) < 1e-6 && dot(sub(plane.origin, p), n).abs() < 1e-6
         };
         topo.faces.iter().position(hit).unwrap()
+    }
+
+    /// The area a fillet of radius 1 takes off a square corner.
+    fn corner_area(profile: Profile) -> f64 {
+        // Contacts at (1, 0) and (0, 1), corner at the origin.
+        let at = |t: f64| -> [f64; 2] {
+            let s = 1.0 - t;
+            match profile {
+                Profile::Circular => {
+                    let a = t * PI / 2.0;
+                    [1.0 - a.sin(), 1.0 - a.cos()]
+                }
+                Profile::Conic { rho } => {
+                    let d = s * s + 2.0 * s * t * rho / (1.0 - rho) + t * t;
+                    [s * s / d, t * t / d]
+                }
+                Profile::Curvature => {
+                    let x =
+                        |s: f64, t: f64| s.powi(5) + 5.0 * s.powi(4) * t * 2.0 / 3.0 + 10.0 * s.powi(3) * t * t / 2.0;
+                    [x(s, t), x(t, s)]
+                }
+            }
+        };
+        (0..4000)
+            .map(|i| {
+                let (a, b) = (at(i as f64 / 4000.0), at((i + 1) as f64 / 4000.0));
+                0.5 * (a[0] * b[1] - a[1] * b[0]).abs()
+            })
+            .sum()
+    }
+
+    fn shaped(topo: &Topology, on: impl Fn(usize) -> bool, radius: f64, profile: Profile) -> Vec<Pick> {
+        let mut p = picks(topo, |e| on(e).then_some(Treatment::Fillet { radius }));
+        p.iter_mut().for_each(|p| p.profile = profile);
+        p
+    }
+
+    const PROFILES: [Profile; 6] = [
+        Profile::Circular,
+        Profile::Conic { rho: 0.05 },
+        Profile::Conic { rho: 0.5 },
+        Profile::Conic { rho: 0.75 },
+        Profile::Conic { rho: 0.95 },
+        Profile::Curvature,
+    ];
+
+    #[test]
+    fn profiles_take_off_their_own_area() {
+        close(corner_area(Profile::Circular), 1.0 - PI / 4.0, 1e-6);
+        close(corner_area(Profile::Conic { rho: 0.5 }), 1.0 / 6.0, 1e-6);
+        let outside = cuboid(30.0, 20.0, 15.0);
+        let l = [
+            [0.0, 0.0],
+            [30.0, 0.0],
+            [30.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 30.0],
+            [0.0, 30.0],
+        ];
+        let inside = extrude_polygon(&l, 20.0).unwrap();
+        for profile in PROFILES {
+            for (s, mid, length, sign) in [
+                (&outside, [15.0, 0.0, 15.0], 30.0, -1.0),
+                (&inside, [10.0, 10.0, 10.0], 20.0, 1.0),
+            ] {
+                let topo = analyze(s, 0.01);
+                let out = blend(
+                    s,
+                    &topo,
+                    &shaped(&topo, |e| norm(sub(topo.edges[e].mid, mid)) < 1e-6, 4.0, profile),
+                );
+                let out = out.unwrap().solid;
+                watertight(&out);
+                let want = sign * corner_area(profile) * 16.0 * length;
+                close(vol(&out) - vol(s), want, 0.5);
+            }
+        }
+    }
+
+    #[test]
+    fn profiles_meet_at_corners() {
+        let s = cuboid(30.0, 20.0, 15.0);
+        let topo = analyze(&s, 0.01);
+        for profile in PROFILES {
+            // The top edges mitre; all twelve meet in patches.
+            let top = blend(&s, &topo, &shaped(&topo, |e| topo.edges[e].mid[2] > 14.9, 3.0, profile)).unwrap();
+            watertight(&top.solid);
+            let all = blend(&s, &topo, &shaped(&topo, |_| true, 3.0, profile));
+            if profile == (Profile::Conic { rho: 0.95 }) {
+                let err = all.err().unwrap().to_string();
+                assert!(err.contains("too sharp where three edges meet"), "{err}");
+                continue;
+            }
+            let all = all.unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+            watertight(&all.solid);
+            // Along the edges between the corners, and less than a whole corner cube at each.
+            let off = 9000.0 - vol(&all.solid);
+            let edges = corner_area(profile) * 9.0 * 4.0 * (24.0 + 14.0 + 9.0);
+            assert!(off > edges && off < edges + 8.0 * 27.0, "{profile:?}: {off} vs {edges}");
+        }
+    }
+
+    /// The first (or last) curvature of a curve, and which way it bends.
+    fn curved(c: &Piece, last: bool) -> P3 {
+        let h = 1e-3;
+        let p = [0.0, h, 2.0 * h, 3.0 * h].map(|t| c.eval(if last { 1.0 - t } else { t }));
+        let sum = |k: [f64; 4]| -> P3 { std::array::from_fn(|i| (0..4).map(|j| k[j] * p[j][i]).sum()) };
+        let d = sum([-11.0 / 6.0, 3.0, -1.5, 1.0 / 3.0]).map(|v| v / h);
+        let dd = sum([2.0, -5.0, 4.0, -1.0]).map(|v| v / (h * h));
+        let v2 = dot(d, d);
+        along(dd, d, -dot(dd, d) / v2).map(|v| v / v2)
+    }
+
+    #[test]
+    fn a_curvature_continuous_profile_is_as_curved_as_the_faces() {
+        // Half a round bar: its flat face meets the round one along straight edges.
+        let arc = ProfileSegment::Arc {
+            center: [0.0, 0.0],
+            from: [10.0, 0.0],
+            to: [-10.0, 0.0],
+            ccw: true,
+        };
+        let line = ProfileSegment::Line {
+            from: [-10.0, 0.0],
+            to: [10.0, 0.0],
+        };
+        let region = ProfileRegion {
+            outer: vec![arc, line],
+            holes: Vec::new(),
+        };
+        let s = extrude(&[region], 20.0, &Frame::TOP).unwrap().remove(0);
+        let topo = analyze(&s, 0.01);
+        let edge = |e: usize| norm(sub(topo.edges[e].mid, [10.0, 0.0, 10.0])) < 1e-6;
+        let p = shaped(&topo, edge, 2.0, Profile::Curvature);
+        assert_eq!(p.len(), 1);
+        let b = Builder::new(&s, &topo, &p).unwrap();
+        let sec = b.chains[0].section(&b.body, 10.0).unwrap();
+        for last in [false, true] {
+            let q = sec.end(usize::from(last));
+            let k = curved(&sec.piece, last);
+            // Towards the bar's axis at 1/10 per mm on the round face, not at all on the flat one.
+            let round = q[1] > 1e-6;
+            let want = if round {
+                [-q[0] / 100.0, -q[1] / 100.0, 0.0]
+            } else {
+                [0.0; 3]
+            };
+            assert!(norm(sub(k, want)) < 1e-3, "{k:?} instead of {want:?} at {q:?}");
+        }
+        watertight(&blend(&s, &topo, &p).unwrap().solid);
+    }
+
+    /// What a radius `r(position)` takes off the rim of a round bar (`out` = −1) or a hole (1), or
+    /// adds at the foot of a boss (1), of radius `rim`.
+    fn rim_volume(rim: f64, out: f64, r: impl Fn(f64) -> f64) -> f64 {
+        let n = 4000;
+        let ring = |r: f64| {
+            // The area between the arc and the corner, and how far its middle is from the corner.
+            let area = (1.0 - PI / 4.0) * r * r;
+            let middle = (0.5 * r.powi(3) - PI / 4.0 * r * r * (r - 4.0 * r / (3.0 * PI))) / area;
+            area * (rim + out * middle)
+        };
+        (0..n).map(|i| ring(r((i as f64 + 0.5) / n as f64))).sum::<f64>() * 2.0 * PI / n as f64
+    }
+
+    #[test]
+    fn a_variable_fillet_goes_round_a_rim() {
+        // 1 mm at 0°, 3 mm at 180°, eased between them.
+        let law = |x: f64| {
+            let u = if x < 0.5 { 2.0 * x } else { 2.0 - 2.0 * x };
+            1.0 + 2.0 * (3.0 * u * u - 2.0 * u * u * u)
+        };
+        let radii = [[0.0, 1.0], [0.5, 3.0]];
+        let bar = extrude_circle([0.0, 0.0], 10.0, 20.0).unwrap();
+        let plate = extrude_polygon(&[[-20.0, -20.0], [20.0, -20.0], [20.0, 20.0], [-20.0, 20.0]], 8.0).unwrap();
+        let hole = subtract(&plate, &extrude_circle([0.0, 0.0], 10.0, 30.0).unwrap());
+        let peg = ProfileRegion {
+            outer: vec![ProfileSegment::Circle {
+                center: [0.0, 0.0],
+                radius: 10.0,
+                ccw: true,
+            }],
+            holes: Vec::new(),
+        };
+        let mut from = Frame::TOP;
+        from.origin[2] = 4.0;
+        let boss = union(&plate, &extrude(&[peg], 16.0, &from).unwrap()[0]);
+        for (s, z, out, name) in [
+            (bar.clone(), 20.0, -1.0, "end of a bar"),
+            (bar, 0.0, -1.0, "other end of a bar"),
+            (hole.unwrap().remove(0), 8.0, 1.0, "hole"),
+            (boss.unwrap().unwrap(), 8.0, 1.0, "foot of a boss"),
+        ] {
+            let topo = analyze(&s, 0.01);
+            for e in 0..topo.edges.len() {
+                let te = &topo.edges[e];
+                if !matches!(te.curve, EdgeCurve::Circle { center, .. } if (center[2] - z).abs() < 1e-6) {
+                    continue;
+                }
+                let done = variable_fillet(&s, &topo, e, &radii)
+                    .unwrap_or_else(|x| panic!("{name}: {x}"))
+                    .solid;
+                watertight(&done);
+                let off = (vol(&s) - vol(&done)).abs();
+                close(off, rim_volume(10.0, out, law), 0.3);
+                // Whichever arc was picked, the small radius is at +X.
+                let mut at = [f64::MAX; 2];
+                for p in &print_mesh(&done, 0.01).vertices {
+                    let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                    if (p[2] - z).abs() < 1e-6 && p[1].abs() < 0.3 && (r - 10.0).abs() < 4.0 {
+                        let i = usize::from(p[0] < 0.0);
+                        at[i] = at[i].min(4.0 - (r - 10.0).abs());
+                    }
+                }
+                close(at[0], 3.0, 0.02);
+                close(at[1], 1.0, 0.02);
+            }
+        }
+    }
+
+    #[test]
+    fn a_variable_fillet_follows_edges_of_every_kind() {
+        // Along the edge from its start: from 1 to 3 mm, whichever way the faces run.
+        let s = cuboid(30.0, 20.0, 15.0);
+        let topo = analyze(&s, 0.01);
+        for (e, te) in topo.edges.iter().enumerate() {
+            let out = variable_fillet(&s, &topo, e, &[[0.0, 1.0], [1.0, 3.0]]).unwrap().solid;
+            watertight(&out);
+            close(9000.0 - vol(&out), (1.0 - PI / 4.0) * te.length * 13.0 / 3.0, 0.05);
+            let start = topo.vertices[te.vertices[0]];
+            let gap = out
+                .vertex_iter()
+                .map(|v| norm(sub(p3(v.point()), start)))
+                .fold(f64::MAX, f64::min);
+            close(gap, 1.0, 1e-6);
+        }
+        // A quarter of a rim, and a spline.
+        let line = |from, to| ProfileSegment::Line { from, to };
+        let quarter = ProfileRegion {
+            outer: vec![
+                line([0.0, 0.0], [15.0, 0.0]),
+                ProfileSegment::Arc {
+                    center: [0.0, 0.0],
+                    from: [15.0, 0.0],
+                    to: [0.0, 15.0],
+                    ccw: true,
+                },
+                line([0.0, 15.0], [0.0, 0.0]),
+            ],
+            holes: Vec::new(),
+        };
+        let wave = ProfileRegion {
+            outer: vec![
+                line([0.0, 0.0], [40.0, 0.0]),
+                ProfileSegment::Bezier([[40.0, 0.0], [45.0, 25.0], [10.0, 5.0], [0.0, 25.0]]),
+                line([0.0, 25.0], [0.0, 0.0]),
+            ],
+            holes: Vec::new(),
+        };
+        for region in [quarter, wave] {
+            let s = extrude(&[region], 10.0, &Frame::TOP).unwrap().remove(0);
+            let topo = analyze(&s, 0.01);
+            for (e, te) in topo.edges.iter().enumerate() {
+                if matches!(te.curve, EdgeCurve::Line { .. }) {
+                    continue;
+                }
+                let out = variable_fillet(&s, &topo, e, &[[0.0, 1.0], [0.5, 2.5], [1.0, 1.5]])
+                    .unwrap()
+                    .solid;
+                watertight(&out);
+                let per = (vol(&s) - vol(&out)) / te.length / (1.0 - PI / 4.0);
+                assert!(per > 1.0 && per < 6.25, "{per}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rim_has_one_radius_at_its_start() {
+        let s = extrude_circle([0.0, 0.0], 10.0, 20.0).unwrap();
+        let topo = analyze(&s, 0.01);
+        let e = (0..topo.edges.len()).find(|&e| full_circle(&topo, e)).unwrap();
+        let err = variable_fillet(&s, &topo, e, &[[0.0, 1.0], [1.0, 3.0]]).err().unwrap();
+        assert!(err.to_string().contains("same on a rim"), "{err}");
+        assert!(variable_fillet(&s, &topo, e, &[[0.0, 2.0], [0.4, 3.0], [1.0, 2.0]]).is_ok());
     }
 
     #[test]
