@@ -66,7 +66,11 @@ size. The [bottle cap tutorial](../tutorials/bottle-cap.md) shows a complete exa
 
 ## Edges and faces
 
-- **Fillet**: rounds the selected edges, or every edge of the selected faces (2 mm to start with).
+- **Fillet**: rounds the selected edges, every edge of the selected faces, or every edge a feature
+  selected in the tree made (2 mm to start with). Faces and features keep all their edges rounded when
+  the part changes. **Radius of each edge** in the Properties panel gives single edges another radius;
+  equations name them `D2@Fillet1`, `D3@Fillet1` and so on. With an edge selected, **Select loop**
+  picks every edge round its face.
   **Tangent propagation** also rounds edges that continue a selected edge smoothly. Round edges, such as
   a rod's end or a hole's rim, can be filleted too, and so can spline edges and the edges where curved
   faces cross. Where three or more rounded edges meet, the corner is rounded with them; open **Corner

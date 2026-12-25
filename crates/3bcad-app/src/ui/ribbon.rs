@@ -262,21 +262,21 @@ fn features(app: &mut App, ui: &mut egui::Ui) {
         "fillet",
         "Fillet",
         true,
-        "Round the selected edges (or every edge of selected faces)",
+        "Round the selected edges, or every edge of the selected faces or feature",
     ) {
-        let edges = app.selected_edges(true);
-        if edges.is_empty() {
-            app.status = tr("Fillet: select edges or faces first (Ctrl+click for more)").into();
+        let (picked, picked_faces) = (app.selected_edges(false), app.selected_faces());
+        let feature = app
+            .selected
+            .filter(|id| picked.is_empty() && picked_faces.is_empty() && app.made_faces(*id));
+        if picked.is_empty() && picked_faces.is_empty() && feature.is_none() {
+            app.status = tr("Fillet: select edges, faces or a feature first (Ctrl+click for more)").into();
         } else {
-            create(
-                app,
-                FeatureKind::Fillet {
-                    edges,
-                    radius: 2.0,
-                    propagate: true,
-                    setbacks: Vec::new(),
-                },
-            );
+            let mut kind = FeatureKind::fillet(picked, 2.0);
+            if let FeatureKind::Fillet { faces, features, .. } = &mut kind {
+                *faces = picked_faces;
+                features.extend(feature);
+            }
+            create(app, kind);
         }
     }
     stack(ui, |ui| {

@@ -7,7 +7,7 @@ use threebcad_core::*;
 use threebcad_sketch::tools::Item;
 use threebcad_sketch::{text, Status};
 
-use crate::app::App;
+use crate::app::{App, ModelRef};
 use crate::ui::sketch_mode::{fmt_value, SketchSession, Tool};
 
 /// Undo-merge key: one undo step per feature while a value is being dragged.
@@ -31,6 +31,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         let target = app.sketch_target().map(|(_, name, _)| name);
         let picked: Vec<String> = app.selection.iter().map(|r| app.describe(*r)).collect();
         let mut start = false;
+        let edges = app.selection.iter().all(|r| matches!(r, ModelRef::Edge { .. }));
+        let mut whole = false;
         egui::SidePanel::right("property_manager")
             .default_width(260.0)
             .show(ctx, |ui| {
@@ -50,11 +52,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         for d in &picked {
                             ui.label(d);
                         }
+                        whole = edges
+                            && ui
+                                .button(tr("Select loop"))
+                                .on_hover_text(tr("Every edge round the face; again for the face on the other side"))
+                                .clicked();
                     }
                 }
             });
         if start {
             app.start_sketch();
+        }
+        if whole {
+            app.select_loop();
         }
         return;
     }
@@ -284,7 +294,6 @@ pub(crate) fn refs_line(ed: &mut Ed, ui: &mut egui::Ui, what: &str, n: usize, av
 
 /// How far from each corner of a fillet the rounding of each edge stops (0: as near as it fits).
 fn setbacks_editor(ed: &mut Ed, ui: &mut egui::Ui, corners: &[Corner], setbacks: &mut Vec<Setback>) {
-    let place = |p: [f64; 3]| p.map(|v| units().length(v)).join(", ");
     egui::CollapsingHeader::new(tr("Corner setbacks"))
         .id_salt("setbacks")
         .show(ui, |ui| {
@@ -308,6 +317,46 @@ fn setbacks_editor(ed: &mut Ed, ui: &mut egui::Ui, corners: &[Corner], setbacks:
                 }
             }
         });
+}
+
+/// The radius of each edge of a fillet; the ones without their own follow `common`.
+fn radii_editor(
+    ed: &mut Ed,
+    ui: &mut egui::Ui,
+    edges: &[(EdgeRef, [f64; 3])],
+    common: f64,
+    radii: &mut Vec<EdgeRadius>,
+) {
+    egui::CollapsingHeader::new(tr("Radius of each edge"))
+        .id_salt("radii")
+        .show(ui, |ui| {
+            for (edge, mid) in edges {
+                let mine = radii.iter().position(|r| r.edge == *edge);
+                let mut radius = mine.map_or(common, |i| radii[i].radius);
+                ui.horizontal(|ui| {
+                    ed.length(ui, &trf("Edge through {}", &[&place(*mid)]), &mut radius, 0.001);
+                    match mine {
+                        Some(i) => {
+                            radii[i].radius = radius;
+                            let reset = ui.small_button("✖").on_hover_text(tr("Use the common radius"));
+                            if reset.clicked() {
+                                radii.remove(i);
+                                ed.changed = true;
+                            }
+                        }
+                        None if radius != common => radii.push(EdgeRadius {
+                            edge: edge.clone(),
+                            radius,
+                        }),
+                        None => {}
+                    }
+                });
+            }
+        });
+}
+
+fn place(p: [f64; 3]) -> String {
+    p.map(|v| units().length(v)).join(", ")
 }
 
 fn parse_list(s: &str) -> Vec<Vec<usize>> {
@@ -523,11 +572,24 @@ fn feature_panel(app: &mut App, ctx: &egui::Context) {
                         radius,
                         propagate,
                         setbacks,
+                        faces,
+                        features,
+                        radii,
                     } => {
                         ed.length(ui, "Radius", radius, 0.001);
                         ed.check(ui, propagate, "Tangent propagation");
                         if refs_line(&mut ed, ui, "edges", edges.len(), !p.edges.is_empty()) {
                             *edges = p.edges.clone();
+                        }
+                        if refs_line(&mut ed, ui, "faces", faces.len(), !p.faces.is_empty()) {
+                            *faces = p.faces.clone();
+                        }
+                        egui::CollapsingHeader::new(trf("Every edge of {} features", &[&features.len()]))
+                            .id_salt("features")
+                            .default_open(!features.is_empty())
+                            .show(ui, |ui| features_editor(&mut ed, ui, h, id, features));
+                        if let Some(edges) = app.doc.built().rounded.get(&id) {
+                            radii_editor(&mut ed, ui, edges, *radius, radii);
                         }
                         if let Some(corners) = app.doc.built().corners.get(&id).filter(|c| !c.is_empty()) {
                             setbacks_editor(&mut ed, ui, corners, setbacks);
@@ -836,33 +898,37 @@ pub(crate) fn seeds_editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: Feat
     }
     if let Seeds::Features(list) = seeds {
         ui.label(tr("Features to repeat:"));
-        // Solid features above this one.
-        for (id, f) in h.iter().take_while(|(id, _)| *id != me) {
-            let solid = matches!(
-                f.kind,
-                FeatureKind::Extrude(_)
-                    | FeatureKind::Revolve(_)
-                    | FeatureKind::Hole(_)
-                    | FeatureKind::Fillet { .. }
-                    | FeatureKind::Chamfer { .. }
-                    | FeatureKind::Rib { .. }
-                    | FeatureKind::Sweep(_)
-                    | FeatureKind::Loft(_)
-                    | FeatureKind::VariableFillet { .. }
-                    | FeatureKind::FaceFillet { .. }
-                    | FeatureKind::Dome { .. }
-                    | FeatureKind::Wrap { .. }
-            );
-            if !solid {
-                continue;
-            }
-            let mut on = list.contains(&id);
-            if ed.track(ui.checkbox(&mut on, &f.name)).changed() {
-                if on {
-                    list.push(id);
-                } else {
-                    list.retain(|x| *x != id);
-                }
+        features_editor(ed, ui, h, me, list);
+    }
+}
+
+/// Ticks for the solid features above `me`.
+fn features_editor(ed: &mut Ed, ui: &mut egui::Ui, h: &History, me: FeatureId, list: &mut Vec<FeatureId>) {
+    for (id, f) in h.iter().take_while(|(id, _)| *id != me) {
+        let solid = matches!(
+            f.kind,
+            FeatureKind::Extrude(_)
+                | FeatureKind::Revolve(_)
+                | FeatureKind::Hole(_)
+                | FeatureKind::Fillet { .. }
+                | FeatureKind::Chamfer { .. }
+                | FeatureKind::Rib { .. }
+                | FeatureKind::Sweep(_)
+                | FeatureKind::Loft(_)
+                | FeatureKind::VariableFillet { .. }
+                | FeatureKind::FaceFillet { .. }
+                | FeatureKind::Dome { .. }
+                | FeatureKind::Wrap { .. }
+        );
+        if !solid && !list.contains(&id) {
+            continue;
+        }
+        let mut on = list.contains(&id);
+        if ed.track(ui.checkbox(&mut on, &f.name)).changed() {
+            if on {
+                list.push(id);
+            } else {
+                list.retain(|x| *x != id);
             }
         }
     }

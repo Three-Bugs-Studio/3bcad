@@ -942,15 +942,7 @@ mod tests {
             .position(|e| matches!(e.curve, EdgeCurve::Circle { center, .. } if (center[2] - 20.0).abs() < 1e-6))
             .expect("hole rim");
         let edge = doc.edge_ref(0, e).unwrap();
-        let fillet = doc.edit(|h| {
-            h.add(FeatureKind::Fillet {
-                edges: vec![edge],
-                radius: 1.0,
-                propagate: true,
-                setbacks: Vec::new(),
-            })
-            .unwrap()
-        });
+        let fillet = doc.edit(|h| h.add(FeatureKind::fillet(vec![edge], 1.0)).unwrap());
         assert!(doc.errors().is_empty(), "{:?}", doc.errors());
         // Pappus: the corner's area (1 - π/4) at its centroid, 0.2234 mm out from the rim.
         let removed = before - vol(&doc);
@@ -972,15 +964,7 @@ mod tests {
         let edge = edge_at(&doc, |a, b| {
             (a[0] - 10.0).abs() < 1e-9 && (b[0] - 10.0).abs() < 1e-9 && a[2] > 9.0 && b[2] > 9.0
         });
-        let fillet = doc.edit(|h| {
-            h.add(FeatureKind::Fillet {
-                edges: vec![edge],
-                radius: 2.0,
-                propagate: false,
-                setbacks: Vec::new(),
-            })
-            .unwrap()
-        });
+        let fillet = doc.edit(|h| h.add(FeatureKind::fillet(vec![edge], 2.0)).unwrap());
         assert!(doc.errors().is_empty(), "{:?}", doc.errors());
         assert!((vol(&doc) - (1000.0 - (4.0 - PI) * 10.0)).abs() < 0.3, "{}", vol(&doc));
         // Taller cube: the fillet still finds its (moved) edge by name.

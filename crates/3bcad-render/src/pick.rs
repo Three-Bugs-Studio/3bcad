@@ -143,7 +143,17 @@ pub fn pick_clipped(
                 0.0
             };
             let dist = (pa + ab * t).distance(cursor);
-            let p = a.lerp(b, t);
+            // In perspective the middle on screen is not the middle of the edge: the point under the
+            // cursor is where the edge passes closest to the ray.
+            let (e, w) = (b - a, a - o);
+            let (ee, ed) = (e.dot(e), e.dot(d));
+            let det = ee - ed * ed;
+            let s = if det > 1e-6 * ee {
+                (ed * w.dot(d) - e.dot(w)) / det
+            } else {
+                t
+            };
+            let p = a.lerp(b, s.clamp(0.0, 1.0));
             (dist <= tol_px && visible(p)).then_some((dist, l[0].id, p))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -240,6 +250,38 @@ mod tests {
         assert_eq!(hit(at([0.0, 0.0, 0.0])), Some((0, HitKind::Face)));
         // Off the model, the reference plane is picked.
         assert_eq!(hit(at([20.0, 20.0, -20.0])), Some((4, HitKind::Plane)));
+    }
+
+    #[test]
+    fn a_long_edge_is_picked_all_along_in_perspective() {
+        // An edge across a face, running away from the camera.
+        let mut s = SceneGeometry::default();
+        let quad = [
+            [-30.0, -9.0, 0.0],
+            [30.0, -9.0, 0.0],
+            [30.0, 9.0, 0.0],
+            [-30.0, 9.0, 0.0],
+        ];
+        for i in [0, 1, 2, 0, 2, 3] {
+            s.triangles.push(MeshVertex {
+                pos: quad[i],
+                nor: [0.0, 0.0, 1.0],
+                id: 0,
+                tint: [0; 4],
+            });
+        }
+        s.line([-30.0, 0.0, 0.0], [30.0, 0.0, 0.0], [0.0; 3], 1);
+        let mut cam = OrbitCamera::default();
+        cam.distance = 90.0;
+        cam.normal_to(Vec3::new(1.0, 0.0, 0.5).normalize(), Vec3::Y);
+        while cam.animate(0.1) {}
+        let vp = Vec2::new(800.0, 600.0);
+        for x in [-25.0, -10.0, 0.0, 10.0, 25.0] {
+            let px = cam.project(Vec3::new(x, 0.0, 0.0), vp).unwrap();
+            let hit = pick(&s, &cam, vp, px, 6.0).unwrap();
+            assert_eq!((hit.id, hit.kind), (1, HitKind::Edge), "at x = {x}");
+            assert!((hit.point.x - x).abs() < 0.05, "{} instead of {x}", hit.point.x);
+        }
     }
 
     #[test]

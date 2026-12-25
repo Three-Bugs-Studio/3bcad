@@ -455,9 +455,13 @@ impl FeatureKind {
                 put!(1, "Angle", Angle, Some(&mut r.angle));
                 put!(2, "Angle (direction 2)", Angle, Some(&mut r.angle2));
             }
-            FeatureKind::Fillet { radius, .. } | FeatureKind::FaceFillet { radius, .. } => {
-                put!(1, "Radius", Length, Some(radius))
+            FeatureKind::Fillet { radius, radii, .. } => {
+                put!(1, "Radius", Length, Some(radius));
+                for (i, r) in radii.iter_mut().enumerate() {
+                    put!(2 + i as u32, "Edge radius", Length, Some(&mut r.radius));
+                }
             }
+            FeatureKind::FaceFillet { radius, .. } => put!(1, "Radius", Length, Some(radius)),
             FeatureKind::Chamfer { d1, d2, angle, .. } => {
                 put!(1, "Distance", Length, Some(d1));
                 put!(2, "Distance 2", Length, Some(d2));

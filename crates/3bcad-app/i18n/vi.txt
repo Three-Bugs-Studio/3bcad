@@ -1359,6 +1359,16 @@ en: Direction 2 angle
 vi: Góc hướng 2
 en: Tangent propagation
 vi: Lan truyền tiếp tuyến
+en: Radius of each edge
+vi: Bán kính từng cạnh
+en: Use the common radius
+vi: Dùng bán kính chung
+en: Every edge of {} features
+vi: Mọi cạnh của {} đặc trưng
+en: Select loop
+vi: Chọn vòng cạnh
+en: Every edge round the face; again for the face on the other side
+vi: Mọi cạnh quanh mặt; bấm lần nữa để chọn mặt phía bên kia
 en: Corner setbacks
 vi: Khoảng lùi ở góc
 en: Corner at {}
@@ -1441,8 +1451,8 @@ en: Keyboard shortcuts (F1)
 vi: Phím tắt (F1)
 en: Select a sketch (in the feature tree or the graphics area) first
 vi: Hãy chọn trước một phác thảo (trong cây đặc trưng hoặc vùng đồ họa)
-en: Fillet: select edges or faces first (Ctrl+click for more)
-vi: Bo tròn: hãy chọn trước cạnh hoặc mặt (Ctrl+nhấp để chọn thêm)
+en: Fillet: select edges, faces or a feature first (Ctrl+click for more)
+vi: Bo tròn: hãy chọn trước cạnh, mặt hoặc đặc trưng (Ctrl+nhấp để chọn thêm)
 en: Chamfer: select edges or faces first (Ctrl+click for more)
 vi: Vát mép: hãy chọn trước cạnh hoặc mặt (Ctrl+nhấp để chọn thêm)
 en: Draft: select the side faces to draft
@@ -1523,8 +1533,8 @@ en: Select a sketch first
 vi: Hãy chọn trước một phác thảo
 en: Select a sketch of points, or a flat face (a hole goes at its center)
 vi: Chọn một phác thảo điểm, hoặc một mặt phẳng (lỗ đặt tại tâm của nó)
-en: Round the selected edges (or every edge of selected faces)
-vi: Bo tròn các cạnh đang chọn (hoặc mọi cạnh của mặt đang chọn)
+en: Round the selected edges, or every edge of the selected faces or feature
+vi: Bo tròn các cạnh đang chọn, hoặc mọi cạnh của mặt hay đặc trưng đang chọn
 en: Bevel the selected edges (or every edge of selected faces)
 vi: Vát các cạnh đang chọn (hoặc mọi cạnh của mặt đang chọn)
 en: Hollow the body; the selected faces are removed
