@@ -953,6 +953,15 @@ pub fn paint(p: &Painter, r: Rect, name: &str, enabled: bool) {
                 k.plane3(&[[0.0, 0.0, 0.9], [1.0, 0.0, 0.9], [1.0, 0.55, 0.9], [0.0, 0.55, 0.9]]);
             }
         }
+        "full_round" => {
+            k.fit(o, [1.0, 0.7, 1.0]);
+            let mut prof = vec![[0.0, 0.0, 0.0], [0.0, 0.7, 0.0]];
+            prof.extend((0..=16).map(|i| {
+                let a = PI * i as f32 / 16.0;
+                [0.0, 0.35 + 0.35 * a.cos(), 0.65 + 0.35 * a.sin()]
+            }));
+            k.prism(&prof, [1.0, 0.0, 0.0], TEAL);
+        }
         "combine" => {
             k.fit(o, [1.3, 1.0, 0.7]);
             k.prism(&rect3(0.0, 0.0, 0.8, 0.8, 0.0), [0.0, 0.0, 0.5], TEAL);
@@ -1214,6 +1223,7 @@ pub fn of_feature(kind: &FeatureKind) -> &'static str {
         FeatureKind::Thread(_) => "thread",
         FeatureKind::VariableFillet { .. } => "variable_fillet",
         FeatureKind::FaceFillet { .. } => "face_fillet",
+        FeatureKind::FullRound { .. } => "full_round",
         FeatureKind::Combine { .. } => "combine",
         FeatureKind::Split { .. } => "split",
         FeatureKind::DeleteBody { .. } => "delete_body",

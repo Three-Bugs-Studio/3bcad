@@ -467,3 +467,165 @@ fn an_own_radius_covers_the_whole_rim_of_a_hole() {
     }
     assert!((with(None, 1.0) - want).abs() > 5.0);
 }
+
+/// The flat face of the first body with this outward normal that is furthest along it.
+fn facing(doc: &PartDocument, n: [f64; 3]) -> FaceRef {
+    let topo = &doc.bodies()[0].topo;
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let len = dot(n, n).sqrt();
+    let n = n.map(|v| v / len);
+    let far = |f: usize| {
+        let p = topo.faces[f].plane.filter(|p| dot(p.normal(), n) > 1.0 - 1e-6)?;
+        Some(dot(p.origin, n))
+    };
+    let best = (0..topo.faces.len())
+        .filter(|&f| far(f).is_some())
+        .max_by(|&a, &b| far(a).unwrap().total_cmp(&far(b).unwrap()));
+    doc.face_ref(0, best.unwrap()).unwrap()
+}
+
+/// Adds a full round on the faces with these normals, and gives the volume before and after.
+fn full_round(doc: &mut PartDocument, [a, center, b]: [[f64; 3]; 3]) -> [f64; 2] {
+    let before = volume(doc);
+    let [a, center, b] = [a, center, b].map(|n| facing(doc, n));
+    doc.edit(|h| h.add(FeatureKind::FullRound { a, center, b }).unwrap());
+    [before, volume(doc)]
+}
+
+/// What a half round of width `t` takes off a square end, per length.
+fn half_round(t: f64) -> f64 {
+    let r = t / 2.0;
+    t * r - PI * r * r / 2.0
+}
+
+#[test]
+fn a_full_round_on_a_rib_follows_its_thickness() {
+    // A 4 mm rib standing on a plate.
+    let (mut doc, _) = part(rect([0.0, 40.0], [0.0, 30.0]), 5.0);
+    let rib = doc.edit(|h| {
+        let mut top = Plane::TOP;
+        top.origin[2] = 5.0;
+        let s = h.add_sketch(rect([5.0, 35.0], [10.0, 14.0]), top);
+        h.add(FeatureKind::Extrude(Extrude::boss(s, 12.0))).unwrap();
+        s
+    });
+    let up = [0.0, 0.0, 1.0];
+    let topo = &doc.bodies()[0].topo;
+    let at = |y: f64| {
+        let hit = |f: &threebcad_kernel::topology::TopoFace| (f.sample[1] - y).abs() < 1e-6 && f.sample[2] > 5.0;
+        doc.face_ref(0, topo.faces.iter().position(hit).unwrap()).unwrap()
+    };
+    let (a, center, b) = (at(10.0), facing(&doc, up), at(14.0));
+    let sharp = volume(&doc);
+    doc.edit(|h| h.add(FeatureKind::FullRound { a, center, b }).unwrap());
+    near(sharp - volume(&doc), 30.0 * half_round(4.0));
+    // A thicker rib takes a larger round, also after saving.
+    let mut doc = PartDocument::from_json(&doc.to_json()).unwrap();
+    doc.edit(|h| {
+        let Some(FeatureKind::Sketch { sketch, .. }) = h.get_mut(rib).map(|f| &mut f.kind) else {
+            panic!("not a sketch");
+        };
+        *sketch = rect([5.0, 35.0], [10.0, 19.0]);
+    });
+    near(volume(&doc) - 6000.0, 30.0 * (9.0 * 12.0 - half_round(9.0)));
+}
+
+#[test]
+fn a_full_round_runs_into_walls() {
+    // A gusset in the corner of an L: its slanted face ends on the floor and on the wall.
+    let mut doc = PartDocument::new("Part");
+    let ell = polygon(&[
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 5.0],
+        [5.0, 5.0],
+        [5.0, 40.0],
+        [0.0, 40.0],
+    ]);
+    let web = polygon(&[[3.0, 3.0], [37.0, 3.0], [3.0, 37.0]]);
+    doc.edit(|h| {
+        let s = h.add_sketch(ell, Plane::TOP);
+        h.add(FeatureKind::Extrude(Extrude::boss(s, 20.0))).unwrap();
+        let mut at = Plane::TOP;
+        at.origin[2] = 8.0;
+        let s = h.add_sketch(web, at);
+        h.add(FeatureKind::Extrude(Extrude::boss(s, 4.0))).unwrap();
+    });
+    let topo = &doc.bodies()[0].topo;
+    let at = |z: f64| {
+        let hit = |f: &threebcad_kernel::topology::TopoFace| (f.sample[2] - z).abs() < 1e-6;
+        doc.face_ref(0, topo.faces.iter().position(hit).unwrap()).unwrap()
+    };
+    let (a, center, b) = (at(8.0), facing(&doc, [1.0, 1.0, 0.0]), at(12.0));
+    let sharp = volume(&doc);
+    doc.edit(|h| h.add(FeatureKind::FullRound { a, center, b }).unwrap());
+    // By slices across the web: at height z the slanted face moves back by d, and its length on
+    // the way from floor to wall shrinks by 2 d (45° at both ends).
+    let long = (40.0 - 10.0) * 2f64.sqrt();
+    let n = 4000;
+    let want: f64 = (0..n)
+        .map(|i| (i as f64 + 0.5) / n as f64 * 4.0 - 2.0)
+        .map(|z| 2.0 - (4.0 - z * z).sqrt())
+        .map(|d| (long * d - d * d) * 4.0 / n as f64)
+        .sum();
+    near(sharp - volume(&doc), want);
+}
+
+#[test]
+fn a_full_round_between_faces_that_are_not_parallel() {
+    // A wall that is 8 mm thick at one end and 4 mm at the other.
+    let (mut doc, _) = part(polygon(&[[0.0, 0.0], [40.0, 2.0], [40.0, 6.0], [0.0, 8.0]]), 20.0);
+    let [sharp, round] = full_round(&mut doc, [[1.0, -20.0, 0.0], [0.0, 0.0, 1.0], [1.0, 20.0, 0.0]]);
+    let mean: f64 = (0..1000)
+        .map(|i| half_round(8.0 - 4.0 * (i as f64 + 0.5) / 1000.0))
+        .sum::<f64>()
+        / 1000.0;
+    let off = sharp - round;
+    assert!(
+        (off - 40.0 * mean).abs() < 0.02 * off,
+        "{off} instead of about {}",
+        40.0 * mean
+    );
+    // A wedge standing on its wide side: drafted sides.
+    let (mut doc, _) = part(polygon(&[[0.0, 0.0], [12.0, 0.0], [8.0, 20.0], [4.0, 20.0]]), 30.0);
+    let [sharp, round] = full_round(&mut doc, [[-20.0, 4.0, 0.0], [0.0, 1.0, 0.0], [20.0, 4.0, 0.0]]);
+    // The circle in the corner between the slants and the top: tangent lengths and sectors.
+    let half = PI / 2.0 - 20f64.atan2(4.0) / 2.0;
+    let r = 2.0 * half.tan();
+    let sector = PI / 2.0 - half;
+    near(sharp - round, 30.0 * 2.0 * (2.0 * r - sector * r * r));
+}
+
+#[test]
+fn a_full_round_at_the_bottom_of_a_groove() {
+    let groove = polygon(&[
+        [0.0, 0.0],
+        [30.0, 0.0],
+        [30.0, 20.0],
+        [19.0, 20.0],
+        [19.0, 8.0],
+        [11.0, 8.0],
+        [11.0, 20.0],
+        [0.0, 20.0],
+    ]);
+    let (mut doc, _) = part(groove, 25.0);
+    let topo = &doc.bodies()[0].topo;
+    let at = |i: usize, v: f64| {
+        let hit = |f: &threebcad_kernel::topology::TopoFace| (f.sample[i] - v).abs() < 1e-6;
+        doc.face_ref(0, topo.faces.iter().position(hit).unwrap()).unwrap()
+    };
+    let (a, center, b) = (at(0, 11.0), at(1, 8.0), at(0, 19.0));
+    let sharp = volume(&doc);
+    doc.edit(|h| h.add(FeatureKind::FullRound { a, center, b }).unwrap());
+    near(volume(&doc) - sharp, 25.0 * half_round(8.0));
+}
+
+#[test]
+fn a_full_round_needs_a_strip_between_its_sides() {
+    let (mut doc, _) = plate();
+    let faces = [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|n| facing(&doc, n));
+    let [a, center, b] = faces;
+    doc.edit(|h| h.add(FeatureKind::FullRound { a, center, b }).unwrap());
+    let error = doc.errors().values().next().unwrap().to_string();
+    assert!(error.contains("center face"), "{error}");
+}

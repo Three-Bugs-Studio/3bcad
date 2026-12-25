@@ -80,6 +80,10 @@ size. The [bottle cap tutorial](../tutorials/bottle-cap.md) shows a complete exa
 - **Variable Fillet**: select one straight edge; the radius runs from 1 to 3 mm along it. Add points with
   **Add a point** and set the radius at each (0 is the edge's start, 1 its end).
 - **Face Fillet**: select faces; the first is set 1 and the rest set 2. It rounds where the sets meet.
+- **Full Round**: select a side face, the center face and the other side face, in that order (**Ctrl+click**),
+  for example the side, top and other side of a rib. A round tangent to all three takes the place of the
+  center face, and the radius follows from them. The center face must be a strip with one edge along each side
+  face and one at each end.
 - **Shell**: hollows the body and removes the selected faces (1 mm wall to start with). Set
   **Thickness**, or tick **Shell outward** to add the wall outside.
 - **Draft**: select side faces to tilt them by an angle (3° to start with) about the Top Plane, or about a

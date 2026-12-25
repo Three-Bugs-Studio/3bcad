@@ -74,7 +74,7 @@ toolchain to install, and one `cargo run` builds the whole application on Window
 - Extrude and revolve, adding or cutting material, with blind, through-all, up-to-next, up-to-vertex,
   up-to-surface, offset-from-surface and mid-plane end conditions, two directions, draft angles and thin walls.
 - Sweeps along a sketch path or a helix (with twist), and lofts through several profiles with guide curves.
-- Fillets (constant, multiple radius, variable and face-to-face; rounded corners, spline edges), chamfers, shell, draft, rib, dome and wrap.
+- Fillets (constant, multiple radius, variable, face-to-face and full round; rounded corners, spline edges), chamfers, shell, draft, rib, dome and wrap.
 - A hole tool with ISO and ANSI simple, counterbored, countersunk and tapped holes, and modelled threads
   on rods and in holes.
 - Linear, circular, mirror, sketch-driven and curve-driven patterns of features or bodies.

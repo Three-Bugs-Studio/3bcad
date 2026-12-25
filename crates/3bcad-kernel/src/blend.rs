@@ -364,7 +364,16 @@ struct Link {
 }
 
 /// Contact parameters found so far, to start the next search from: (faces, station, parameters).
-type Known = Vec<([usize; 2], f64, [f64; 4])>;
+type Known = Vec<([usize; 2], f64, Vec<f64>)>;
+
+/// A full round: the blend replaces the face between its two.
+#[derive(Clone, Copy)]
+struct Full {
+    center: usize,
+    /// The side of the chain across the center face from its edge, and the edge there.
+    far: usize,
+    edge: EdgeID,
+}
 
 /// Edges that continue one another. Stations on it are lengths from its start.
 struct Chain {
@@ -377,6 +386,7 @@ struct Chain {
     /// For each side, where the contact crosses from the face of link k − 1 to that of link k
     /// (k = 0..=links); the ends of an open chain are open.
     breaks: [Vec<f64>; 2],
+    full: Option<Full>,
     known: RefCell<Known>,
 }
 
@@ -427,6 +437,9 @@ impl Chain {
 
     /// The profile at `t` between two given faces.
     fn section_on(&self, body: &Body, t: f64, faces: [usize; 2]) -> Result<Section> {
+        if let Some(full) = self.full {
+            return self.touching_three(body, t, faces, full);
+        }
         let (p, dir) = self.path(t);
         let s: [&Surf; 2] = faces.map(|f| &body.surfs[f]);
         let size = self.treatment.size();
@@ -470,7 +483,7 @@ impl Chain {
             .iter()
             .filter(|k| k.0 == faces && (k.1 - t).abs() < size)
             .min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs()))
-            .map(|k| k.2);
+            .map(|k| [k.2[0], k.2[1], k.2[2], k.2[3]]);
         // Newton can end on a ball somewhere else that touches both faces too: the contacts must be
         // about as far into the faces as they would be on their tangent planes.
         let here = |x: &[f64; 4]| {
@@ -527,7 +540,7 @@ impl Chain {
             found = Some(x);
         }
         let x = found.expect("solved above");
-        self.known.borrow_mut().push((faces, t, x));
+        self.known.borrow_mut().push((faces, t, x.to_vec()));
         let uv = [[x[0], x[1]], [x[2], x[3]]];
         let q = [s[0].at(uv[0]), s[1].at(uv[1])];
         let normals = [s[0].normal(uv[0]), s[1].normal(uv[1])];
@@ -539,21 +552,13 @@ impl Chain {
             },
             Treatment::Fillet { radius } => {
                 let c = along(q[0], normals[0], if self.convex { -radius } else { radius });
-                let (r0, r1) = (unit(sub(q[0], c)), unit(sub(q[1], c)));
-                let cos = dot(r0, r1);
-                ensure!(
-                    cos > -0.999,
-                    "the faces at {} are too close to parallel to round",
-                    at(p)
-                );
-                // One rational span: the middle control point is where the end tangents meet.
-                let w = ((1.0 + cos) / 2.0).sqrt();
-                let m: P3 = std::array::from_fn(|i| c[i] + radius * (r0[i] + r1[i]) / (1.0 + cos));
+                let middle = arc_middle(c, q)
+                    .ok_or_else(|| anyhow!("the faces at {} are too close to parallel to round", at(p)))?;
                 Section {
                     piece: Piece {
                         cps: vec![
                             [q[0][0], q[0][1], q[0][2], 1.0],
-                            [m[0] * w, m[1] * w, m[2] * w, w],
+                            middle,
                             [q[1][0], q[1][1], q[1][2], 1.0],
                         ],
                         knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -562,6 +567,86 @@ impl Chain {
                     center: Some(c),
                 }
             }
+        })
+    }
+
+    /// The profile of a full round at `t`: a ball touching two faces and the one between them.
+    fn touching_three(&self, body: &Body, t: f64, faces: [usize; 2], full: Full) -> Result<Section> {
+        let (p, dir) = self.path(t);
+        let s: [&Surf; 3] = [faces[0], faces[1], full.center].map(|f| &body.surfs[f]);
+        let size = self.treatment.size();
+        let lost = || anyhow!("no ball touches the three faces at {}", at(p));
+        let known = self
+            .known
+            .borrow()
+            .iter()
+            .filter(|k| k.0 == faces && (k.1 - t).abs() < size)
+            .min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs()))
+            .map(|k| k.2.clone());
+        let guess = || -> Option<Vec<f64>> {
+            // Half the way across, and as far down both sides.
+            let near = 1 - full.far;
+            let across = |uv: [f64; 2], i: usize, side: usize| {
+                let n = s[i].normal(uv);
+                unit(if side == 0 { cross(n, dir) } else { cross(dir, n) })
+            };
+            let foot = s[full.far].at(s[full.far].near(p, None)?);
+            let r = 0.5 * norm(sub(foot, p));
+            let c = s[2].near(p, None)?;
+            let c = s[2].near(along(p, across(c, 2, full.far), r), Some(c))?;
+            let a = s[near].near(p, None)?;
+            let down = across(a, near, near);
+            let a = s[near].near(along(p, down, r), Some(a))?;
+            let b = s[full.far].near(along(foot, down, r), None)?;
+            let mut x = [a, b];
+            if near == 1 {
+                x.swap(0, 1);
+            }
+            Some(vec![x[0][0], x[0][1], x[1][0], x[1][1], c[0], c[1], r])
+        };
+        let x0 = match known {
+            Some(x) => x,
+            None => guess().ok_or_else(lost)?,
+        };
+        let uv = |x: &[f64]| [[x[0], x[1]], [x[2], x[3]], [x[4], x[5]]];
+        let sign = if self.convex { -1.0 } else { 1.0 };
+        let f = |x: &[f64]| -> Vec<f64> {
+            let uv = uv(x);
+            let c: [P3; 3] = std::array::from_fn(|i| along(s[i].at(uv[i]), s[i].normal(uv[i]), sign * x[6]));
+            let (d, e) = (sub(c[0], c[2]), sub(c[1], c[2]));
+            vec![d[0], d[1], d[2], e[0], e[1], e[2], dot(sub(c[2], p), dir)]
+        };
+        let h = 1e-4 * size;
+        let at0 = uv(&x0);
+        let mut step: Vec<f64> = (0..3).flat_map(|i| s[i].steps(at0[i], h)).collect();
+        step.push(h);
+        let x = newton(x0, &step, 1e-8 * (1.0 + size), f)
+            .filter(|x| x[6] > 1e-3 * size)
+            .ok_or_else(lost)?;
+        let uv = uv(&x);
+        let q: [P3; 3] = std::array::from_fn(|i| s[i].at(uv[i]));
+        let n: [P3; 3] = std::array::from_fn(|i| s[i].normal(uv[i]));
+        let ball = along(q[2], n[2], sign * x[6]);
+        self.known.borrow_mut().push((faces, t, x));
+        // The blend touches the ball along the circle through the contacts, which is not one about
+        // the ball's center where the radius changes along the strip.
+        let (u, v) = (sub(q[2], q[0]), sub(q[1], q[0]));
+        let w = cross(u, v);
+        let mid = cross(w, u).map(|k| k * dot(v, v));
+        let mid = along(mid, cross(v, w), dot(u, u)).map(|k| k / (2.0 * dot(w, w)));
+        let c = along(q[0], mid, 1.0);
+        let halves = (arc_middle(c, [q[0], q[2]]), arc_middle(c, [q[2], q[1]]));
+        let (Some(m0), Some(m1)) = halves else {
+            return Err(lost());
+        };
+        let on = |p: P3| [p[0], p[1], p[2], 1.0];
+        Ok(Section {
+            piece: Piece {
+                cps: vec![on(q[0]), m0, on(q[2]), m1, on(q[1])],
+                knots: vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            },
+            normals: [n[0], n[1]],
+            center: Some(ball),
         })
     }
 
@@ -576,6 +661,19 @@ impl Chain {
         let n = unit(cross(across, self.path(t).1));
         Ok(if dot(n, sec.normals[0]) < 0.0 { n.map(|v| -v) } else { n })
     }
+}
+
+/// The middle control point (weighted) of the arc about `c` between two points less than half a turn
+/// apart: where the tangents at its ends meet.
+fn arc_middle(c: P3, q: [P3; 2]) -> Option<[f64; 4]> {
+    let (d0, d1) = (sub(q[0], c), sub(q[1], c));
+    let cos = dot(unit(d0), unit(d1));
+    if cos.is_nan() || cos <= -0.999 {
+        return None;
+    }
+    let w = ((1.0 + cos) / 2.0).sqrt();
+    let m: P3 = std::array::from_fn(|i| c[i] + (d0[i] + d1[i]) / (1.0 + cos));
+    Some([m[0] * w, m[1] * w, m[2] * w, w])
 }
 
 /// The surface of a blend between two stations, and the curves along its two sides.
@@ -852,6 +950,9 @@ struct Builder<'a> {
     inserts: HashMap<(usize, EdgeID, EdgeID), Edge>,
     /// Sides (chain, side) whose contact runs past the chain's end, where the face grows with it.
     grown: HashSet<(usize, usize)>,
+    /// Edges put in place of others on a face: (old edge, face) → the edge, and whether it runs
+    /// with the face's boundary.
+    swaps: HashMap<(EdgeID, usize), (Edge, bool)>,
     /// Corner patches: the face, and an old face whose shell it belongs to.
     patches: Vec<(Face, usize)>,
 }
@@ -863,6 +964,63 @@ pub fn blend(solid: &Solid, topo: &Topology, picks: &[Pick]) -> Result<Blended> 
     b.close_ends(picks)?;
     b.close_joints()?;
     b.finish(solid)
+}
+
+/// Replaces the face `center` by a round tangent to it and to the faces `a` and `b` on both sides.
+pub fn full_round(solid: &Solid, topo: &Topology, [a, center, b]: [usize; 3]) -> Result<Blended> {
+    let shape = "the center face must be a strip: one edge along each side face, and one at each end";
+    ensure!(a != center && b != center && a != b, "select three different faces");
+    let between = |f: usize| -> Result<usize> {
+        let mut on = (0..topo.edges.len()).filter(|&e| {
+            let s = &topo.edges[e].sides;
+            s.len() == 2 && s.iter().any(|s| s.face == center) && s.iter().any(|s| s.face == f)
+        });
+        match (on.next(), on.next()) {
+            (Some(e), None) => Ok(e),
+            (None, _) => bail!("the center face must touch both side faces"),
+            _ => bail!("{shape}"),
+        }
+    };
+    let (ea, eb) = (between(a)?, between(b)?);
+    let convex = |e: usize| {
+        let s = &topo.edges[e].sides;
+        dot(s[0].inward, s[1].normal) < 0.0
+    };
+    ensure!(
+        convex(ea) == convex(eb),
+        "both sides of the center face must turn the same way"
+    );
+    let radius = 0.5 * norm(sub(topo.edges[ea].mid, topo.edges[eb].mid));
+    let pick = Pick {
+        edge: ea,
+        treatment: Treatment::Fillet { radius },
+        flip: false,
+        setback: [0.0; 2],
+    };
+    let mut g = Builder::new(solid, topo, &[pick])?;
+    let near = g.chains[0].links[0].edge.id();
+    let wires = g.body.faces[center].boundaries();
+    let [wire] = wires.as_slice() else { bail!("{shape}") };
+    let ring: Vec<Edge> = wire.edge_iter().cloned().collect();
+    ensure!(ring.len() == 4 && !g.chains[0].closed, shape);
+    let i = ring.iter().position(|e| e.id() == near).ok_or_else(|| anyhow!(shape))?;
+    let edge = ring[(i + 2) % 4].id();
+    let across = |e: EdgeID, not: usize| {
+        let mut on = (0..g.body.faces.len()).filter(|&f| f != not);
+        on.find(|&f| {
+            let face = &g.body.faces[f];
+            face.boundaries().iter().any(|w| w.edge_iter().any(|o| o.id() == e))
+        })
+    };
+    ensure!(across(edge, center) == Some(b), shape);
+    let faces = &mut g.chains[0].links[0].faces;
+    let far = usize::from(faces[1] == center);
+    faces[far] = b;
+    g.chains[0].full = Some(Full { center, far, edge });
+    for e in [&ring[(i + 1) % 4], &ring[(i + 3) % 4]] {
+        g.end_strip(e, near, edge)?;
+    }
+    g.finish(solid)
 }
 
 impl<'a> Builder<'a> {
@@ -1041,6 +1199,7 @@ impl<'a> Builder<'a> {
                 convex,
                 treatment,
                 breaks: [breaks.clone(), breaks],
+                full: None,
                 known: RefCell::default(),
             });
         }
@@ -1055,6 +1214,7 @@ impl<'a> Builder<'a> {
             trims: HashMap::new(),
             inserts: HashMap::new(),
             grown: HashSet::new(),
+            swaps: HashMap::new(),
             patches: Vec::new(),
         })
     }
@@ -1373,6 +1533,63 @@ impl<'a> Builder<'a> {
         let cap = self.cap(end.chain, [&found[0], &found[1]], station)?;
         self.inserts.insert(key, cap.edges[0].clone());
         self.caps.insert((end.chain, self.joint_of(end)), cap);
+        Ok(())
+    }
+
+    /// Ends a full round on the face across `end`, the edge of the center face between its sides'
+    /// edges `near` (the chain's) and `far`.
+    fn end_strip(&mut self, end: &Edge, near: EdgeID, far: EdgeID) -> Result<()> {
+        let link = &self.chains[0].links[0];
+        let last = [end.front().id(), end.back().id()].contains(&link.edge.back().id());
+        let e = End { chain: 0, last };
+        let v = self.joint(0, self.joint_of(e));
+        let w = if end.front().id() == v.id() {
+            end.back()
+        } else {
+            end.front()
+        }
+        .clone();
+        let (here, faces) = (at(p3(v.point())), link.faces);
+        let full = self.chains[0].full.expect("only full rounds end on strips");
+        let wall = self.wedges[&v.id()]
+            .iter()
+            .find(|x| x.face != full.center && (x.a == end.id() || x.b == end.id()))
+            .map(|x| x.face)
+            .ok_or_else(|| anyhow!("the round cannot end at {here}"))?;
+        let t0 = self.station_of(e);
+        let surf = &self.body.surfs[wall];
+        let uv0 = surf
+            .near(p3(v.point()), None)
+            .ok_or_else(|| anyhow!("the round cannot end at {here}"))?;
+        ensure!(
+            dot(surf.normal(uv0), self.chains[0].path(t0).1).abs() > 0.05,
+            "the center face continues smoothly past {here}"
+        );
+        for (side, &face) in faces.iter().enumerate() {
+            let (v, edge) = if side == full.far { (&w, far) } else { (&v, near) };
+            let beside = self
+                .shared_edge(v, face, wall, [edge, end.id()])
+                .filter(|_| self.wedges[&v.id()].len() == 3)
+                .ok_or_else(|| anyhow!("too many edges meet at {} to end the round there", at(p3(v.point()))))?;
+            let (t, q) = self.meets(0, t0, side, face, beside, v)?;
+            let vertex = builder::vertex(pt(q));
+            self.trim(beside, v, &vertex)?;
+            self.put_contact(e, side, &vertex, t);
+        }
+        let j = self.joint_of(e);
+        let ends = [0, 1].map(|s| self.contacts[&(0, s, j)].clone());
+        let (ta, tb) = (ends[0].1, ends[1].1);
+        let cap = self.cap(0, [&ends[0], &ends[1]], |s| {
+            if s <= 0.0 || s >= 1.0 {
+                return Ok(if s <= 0.0 { ta } else { tb });
+            }
+            self.on_wall(0, wall, uv0, lerp(ta, tb, s), s)
+        })?;
+        // The boundary of the wall runs along `end` against that of the center face.
+        let from_near = end.back().id() == v.id();
+        self.swaps
+            .insert((end.id(), wall), (cap.edges[0].clone(), from_near != (full.far == 0)));
+        self.caps.insert((0, j), cap);
         Ok(())
     }
 
@@ -1810,7 +2027,8 @@ impl<'a> Builder<'a> {
 
     fn finish(self, solid: &Solid) -> Result<Blended> {
         // Contact edges by (old edge, face), running with the chain; and the blend faces.
-        let mut rails: HashMap<(EdgeID, usize), (Edge, bool)> = HashMap::new();
+        let mut rails = self.swaps.clone();
+        let gone = self.chains.iter().find_map(|c| c.full).map(|f| f.center);
         let mut blends: Vec<(Face, usize)> = Vec::new();
         for (c, chain) in self.chains.iter().enumerate() {
             for (k, link) in chain.links.iter().enumerate() {
@@ -1830,7 +2048,8 @@ impl<'a> Builder<'a> {
                     }
                     self.on_face(chain, side, a, b)?;
                     let e = Edge::new(v0, v1, net.rail(side, *t0, *t1));
-                    rails.insert((link.edge.id(), link.faces[side]), (e.clone(), side == 0));
+                    let old = chain.full.filter(|f| f.far == side).map_or(link.edge.id(), |f| f.edge);
+                    rails.insert((old, link.faces[side]), (e.clone(), side == 0));
                     rail.push(e);
                 }
                 let wire: Wire = [rail[0].inverse()]
@@ -1847,6 +2066,10 @@ impl<'a> Builder<'a> {
         let mut cache = HashMap::new();
         let mut faces: Vec<Face> = Vec::new();
         for (fi, face) in self.body.faces.iter().enumerate() {
+            if gone == Some(fi) {
+                faces.push(face.clone());
+                continue;
+            }
             let mut touched = false;
             let mut wires = Vec::new();
             for w in face.boundaries() {
@@ -1891,8 +2114,9 @@ impl<'a> Builder<'a> {
         for old in solid.boundaries() {
             let range = first..first + old.len();
             first = range.end;
-            let mut shell: Vec<Face> = faces[range.clone()].to_vec();
-            from.extend(range.clone().map(Some));
+            let kept = || range.clone().filter(|&f| gone != Some(f));
+            let mut shell: Vec<Face> = kept().map(|f| faces[f].clone()).collect();
+            from.extend(kept().map(Some));
             for (f, home) in blends.iter().chain(&self.patches) {
                 if range.contains(home) {
                     shell.push(f.clone());
@@ -2306,6 +2530,36 @@ mod tests {
         assert_eq!(out.solid.face_iter().count(), 26);
         watertight(&out.solid);
         close(vol(&out.solid), rounded(30.0, 20.0, 10.0, 2.0), 0.3);
+    }
+
+    /// The face of `topo` with this outward normal, through this point.
+    fn flat(topo: &Topology, n: P3, p: P3) -> usize {
+        let hit = |f: &crate::topology::TopoFace| {
+            let plane = f.plane.unwrap();
+            norm(sub(plane.normal(), n)) < 1e-6 && dot(sub(plane.origin, p), n).abs() < 1e-6
+        };
+        topo.faces.iter().position(hit).unwrap()
+    }
+
+    #[test]
+    fn a_full_round_takes_the_place_of_the_top_of_a_rib() {
+        for t in [0.4, 2.0, 6.0, 15.0] {
+            let s = cuboid(30.0, t, 20.0);
+            let topo = analyze(&s, 0.01);
+            let sides = [
+                flat(&topo, [0.0, -1.0, 0.0], [0.0; 3]),
+                flat(&topo, [0.0, 0.0, 1.0], [0.0, 0.0, 20.0]),
+                flat(&topo, [0.0, 1.0, 0.0], [0.0, t, 0.0]),
+            ];
+            for sides in [sides, [sides[2], sides[1], sides[0]]] {
+                let out = full_round(&s, &topo, sides).unwrap();
+                assert_eq!(out.solid.face_iter().count(), 6);
+                watertight(&out.solid);
+                let r = t / 2.0;
+                let want = 30.0 * (t * (20.0 - r) + PI * r * r / 2.0);
+                close(vol(&out.solid), want, 0.3);
+            }
+        }
     }
 
     fn on(topo: &Topology, e: usize, f: impl Fn(P3) -> bool) -> bool {
