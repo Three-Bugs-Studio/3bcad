@@ -3851,7 +3851,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-app"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3869,7 +3869,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-core"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "criterion",
@@ -3883,7 +3883,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-fea"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "threebcad-kernel",
@@ -3891,7 +3891,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-io"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "threebcad-kernel",
  "threebcad-sketch",
@@ -3903,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-kernel"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "nalgebra",
@@ -3917,7 +3917,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-render"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3929,7 +3929,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-script"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "rhai",
@@ -3942,7 +3942,7 @@ dependencies = [
 
 [[package]]
 name = "threebcad-sketch"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "epaint_default_fonts",
