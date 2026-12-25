@@ -24,6 +24,8 @@ saved files and workflows; patch versions (0.x.y) only fix bugs.
 ### Fixed
 
 - Fillets and chamfers whose edges meet, such as the rim of a box, no longer fail or leave gaps in the mesh.
+- Fillets and chamfers on single straight edges and open arcs no longer leave small gaps in a fine mesh, and
+  a fillet that ends at a round notch of about its own radius no longer breaks the body.
 - Clicking the middle of a long edge in perspective view selects the edge, not the face beside it.
 - Some meshes no longer keep a hair-thin triangle open or folded at the border of a curved face.
 
