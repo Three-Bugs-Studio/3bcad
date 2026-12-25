@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use threebcad_io::{read_step, write_step};
-use threebcad_kernel::blend::{blend, full_round, Pick};
+use threebcad_kernel::blend::{blend, full_round, Pick, Profile};
 use threebcad_kernel::edge_ops::Treatment;
 use threebcad_kernel::mass::mass_properties;
 use threebcad_kernel::mesher::print_mesh;
@@ -48,6 +48,7 @@ fn blend_curves(s: &Solid, pick: impl Fn(f64) -> bool, size: f64, per_mm: Option
                 edge,
                 treatment,
                 flip: false,
+                profile: Profile::Circular,
                 setback: [0.0; 2],
             })
             .collect();
