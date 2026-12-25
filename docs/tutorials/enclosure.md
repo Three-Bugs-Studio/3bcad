@@ -4,6 +4,15 @@ You will make a small project box, 80 × 60 × 30 mm with 2 mm walls and a cable
 lip that fits inside it. The lid gets a slip fit from the **Fit** presets so it goes on by hand and stays
 on, and a hole for a 5 mm LED. The box and the lid are two parts, each in its own file.
 
+To compare with a finished one as you go, download the sample files:
+
+- the box, [enclosure.3bcad](files/enclosure.3bcad), and the lid,
+  [enclosure-lid.3bcad](files/enclosure-lid.3bcad). Click any feature or sketch in the feature tree to see
+  its values;
+- both put together, [enclosure-assembly.3bcasm](files/enclosure-assembly.3bcasm). Save it in the same
+  folder as the two parts, or it will not find them;
+- both laid out for your slicer, [enclosure.3mf](files/enclosure.3mf).
+
 ## The box
 
 ### 1. Block

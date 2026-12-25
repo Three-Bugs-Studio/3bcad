@@ -1,0 +1,827 @@
+{
+  "format": "3bcad-part",
+  "version": 4,
+  "name": "enclosure-lid",
+  "units": {
+    "system": "Mmgs",
+    "decimals": 2
+  },
+  "material": {
+    "name": "PLA",
+    "density": 1.24,
+    "color": [
+      179,
+      189,
+      204
+    ]
+  },
+  "print_down": [
+    0.0,
+    0.0,
+    -1.0
+  ],
+  "properties": [],
+  "history": {
+    "graph": {
+      "nodes": [
+        {
+          "name": "Sketch1",
+          "kind": {
+            "Sketch": {
+              "sketch": {
+                "params": [
+                  0.0,
+                  0.0,
+                  40.0,
+                  30.0,
+                  -40.0,
+                  -30.0,
+                  40.0,
+                  -30.0,
+                  -40.0,
+                  30.0
+                ],
+                "points": [
+                  0,
+                  2,
+                  4,
+                  6,
+                  8
+                ],
+                "entities": [
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 2,
+                        "b": 3
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 3,
+                        "b": 1
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 1,
+                        "b": 4
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 4,
+                        "b": 2
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 2,
+                        "b": 1
+                      }
+                    },
+                    "construction": true
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 3,
+                        "b": 4
+                      }
+                    },
+                    "construction": true
+                  }
+                ],
+                "constraints": [
+                  {
+                    "Fix": [
+                      0,
+                      [
+                        0.0,
+                        0.0
+                      ]
+                    ]
+                  },
+                  {
+                    "Horizontal": 0
+                  },
+                  {
+                    "Vertical": 1
+                  },
+                  {
+                    "Horizontal": 2
+                  },
+                  {
+                    "Vertical": 3
+                  },
+                  {
+                    "Midpoint": [
+                      0,
+                      4
+                    ]
+                  },
+                  {
+                    "HorizontalDistance": [
+                      2,
+                      3,
+                      80.0
+                    ]
+                  },
+                  {
+                    "VerticalDistance": [
+                      3,
+                      1,
+                      60.0
+                    ]
+                  }
+                ],
+                "labels": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null
+                ],
+                "numbers": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  2
+                ]
+              },
+              "plane": {
+                "origin": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "x": [
+                  1.0,
+                  0.0,
+                  0.0
+                ],
+                "y": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              "on": null
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Boss-Extrude1",
+          "kind": {
+            "Extrude": {
+              "sketch": 0,
+              "cut": false,
+              "end": {
+                "Blind": 2.0
+              },
+              "end2": null,
+              "reverse": false,
+              "merge": true,
+              "flip_side": false,
+              "draft": 0.0,
+              "thin": null
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Sketch2",
+          "kind": {
+            "Sketch": {
+              "sketch": {
+                "params": [
+                  0.0,
+                  0.0,
+                  38.0,
+                  28.0,
+                  -38.0,
+                  -28.0,
+                  38.0,
+                  -28.0,
+                  -38.0,
+                  28.0
+                ],
+                "points": [
+                  0,
+                  2,
+                  4,
+                  6,
+                  8
+                ],
+                "entities": [
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 2,
+                        "b": 3
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 3,
+                        "b": 1
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 1,
+                        "b": 4
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 4,
+                        "b": 2
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 2,
+                        "b": 1
+                      }
+                    },
+                    "construction": true
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 3,
+                        "b": 4
+                      }
+                    },
+                    "construction": true
+                  }
+                ],
+                "constraints": [
+                  {
+                    "Fix": [
+                      0,
+                      [
+                        0.0,
+                        0.0
+                      ]
+                    ]
+                  },
+                  {
+                    "Horizontal": 0
+                  },
+                  {
+                    "Vertical": 1
+                  },
+                  {
+                    "Horizontal": 2
+                  },
+                  {
+                    "Vertical": 3
+                  },
+                  {
+                    "Midpoint": [
+                      0,
+                      4
+                    ]
+                  },
+                  {
+                    "HorizontalDistance": [
+                      2,
+                      3,
+                      76.0
+                    ]
+                  },
+                  {
+                    "VerticalDistance": [
+                      3,
+                      1,
+                      56.0
+                    ]
+                  }
+                ],
+                "labels": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null
+                ],
+                "numbers": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  2
+                ]
+              },
+              "plane": {
+                "origin": [
+                  0.0,
+                  0.0,
+                  2.0
+                ],
+                "x": [
+                  1.0,
+                  0.0,
+                  0.0
+                ],
+                "y": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              "on": {
+                "Face": {
+                  "tag": {
+                    "feature": 1,
+                    "instance": 0,
+                    "region": 0,
+                    "face": "End"
+                  },
+                  "index": 0,
+                  "twins": 1
+                }
+              }
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Boss-Extrude2",
+          "kind": {
+            "Extrude": {
+              "sketch": 2,
+              "cut": false,
+              "end": {
+                "Blind": 4.0
+              },
+              "end2": null,
+              "reverse": false,
+              "merge": true,
+              "flip_side": false,
+              "draft": 0.0,
+              "thin": null
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Sketch3",
+          "kind": {
+            "Sketch": {
+              "sketch": {
+                "params": [
+                  0.0,
+                  0.0,
+                  36.0,
+                  26.0,
+                  -36.0,
+                  -26.0,
+                  36.0,
+                  -26.0,
+                  -36.0,
+                  26.0
+                ],
+                "points": [
+                  0,
+                  2,
+                  4,
+                  6,
+                  8
+                ],
+                "entities": [
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 2,
+                        "b": 3
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 3,
+                        "b": 1
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 1,
+                        "b": 4
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 4,
+                        "b": 2
+                      }
+                    },
+                    "construction": false
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 2,
+                        "b": 1
+                      }
+                    },
+                    "construction": true
+                  },
+                  {
+                    "geom": {
+                      "Line": {
+                        "a": 3,
+                        "b": 4
+                      }
+                    },
+                    "construction": true
+                  }
+                ],
+                "constraints": [
+                  {
+                    "Fix": [
+                      0,
+                      [
+                        0.0,
+                        0.0
+                      ]
+                    ]
+                  },
+                  {
+                    "Horizontal": 0
+                  },
+                  {
+                    "Vertical": 1
+                  },
+                  {
+                    "Horizontal": 2
+                  },
+                  {
+                    "Vertical": 3
+                  },
+                  {
+                    "Midpoint": [
+                      0,
+                      4
+                    ]
+                  },
+                  {
+                    "HorizontalDistance": [
+                      2,
+                      3,
+                      72.0
+                    ]
+                  },
+                  {
+                    "VerticalDistance": [
+                      3,
+                      1,
+                      52.0
+                    ]
+                  }
+                ],
+                "labels": [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null
+                ],
+                "numbers": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  2
+                ]
+              },
+              "plane": {
+                "origin": [
+                  0.0,
+                  0.0,
+                  6.0
+                ],
+                "x": [
+                  1.0,
+                  0.0,
+                  0.0
+                ],
+                "y": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              "on": {
+                "Face": {
+                  "tag": {
+                    "feature": 3,
+                    "instance": 0,
+                    "region": 0,
+                    "face": "End"
+                  },
+                  "index": 0,
+                  "twins": 1
+                }
+              }
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Cut-Extrude1",
+          "kind": {
+            "Extrude": {
+              "sketch": 4,
+              "cut": true,
+              "end": {
+                "Blind": 4.0
+              },
+              "end2": null,
+              "reverse": false,
+              "merge": true,
+              "flip_side": false,
+              "draft": 0.0,
+              "thin": null
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Sketch4",
+          "kind": {
+            "Sketch": {
+              "sketch": {
+                "params": [
+                  0.0,
+                  0.0,
+                  2.75
+                ],
+                "points": [
+                  0
+                ],
+                "entities": [
+                  {
+                    "geom": {
+                      "Circle": {
+                        "center": 0,
+                        "radius": 2
+                      }
+                    },
+                    "construction": false
+                  }
+                ],
+                "constraints": [
+                  {
+                    "Fix": [
+                      0,
+                      [
+                        0.0,
+                        0.0
+                      ]
+                    ]
+                  },
+                  {
+                    "Diameter": [
+                      0,
+                      5.5
+                    ]
+                  }
+                ],
+                "labels": [
+                  null,
+                  null
+                ],
+                "numbers": [
+                  0,
+                  1
+                ]
+              },
+              "plane": {
+                "origin": [
+                  0.0,
+                  0.0,
+                  2.0
+                ],
+                "x": [
+                  1.0,
+                  0.0,
+                  0.0
+                ],
+                "y": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              "on": {
+                "Face": {
+                  "tag": {
+                    "feature": 5,
+                    "instance": 0,
+                    "region": 0,
+                    "face": "Start"
+                  },
+                  "index": 0,
+                  "twins": 1
+                }
+              }
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Cut-Extrude2",
+          "kind": {
+            "Extrude": {
+              "sketch": 6,
+              "cut": true,
+              "end": "ThroughAll",
+              "end2": null,
+              "reverse": false,
+              "merge": true,
+              "flip_side": false,
+              "draft": 0.0,
+              "thin": null
+            }
+          },
+          "suppressed": false
+        },
+        {
+          "name": "Fit1",
+          "kind": {
+            "Fit": {
+              "faces": [
+                {
+                  "tag": {
+                    "feature": 3,
+                    "instance": 0,
+                    "region": 0,
+                    "face": {
+                      "Side": 3
+                    }
+                  },
+                  "index": 0,
+                  "twins": 1
+                },
+                {
+                  "tag": {
+                    "feature": 3,
+                    "instance": 0,
+                    "region": 0,
+                    "face": {
+                      "Side": 2
+                    }
+                  },
+                  "index": 0,
+                  "twins": 1
+                },
+                {
+                  "tag": {
+                    "feature": 3,
+                    "instance": 0,
+                    "region": 0,
+                    "face": {
+                      "Side": 1
+                    }
+                  },
+                  "index": 0,
+                  "twins": 1
+                },
+                {
+                  "tag": {
+                    "feature": 3,
+                    "instance": 0,
+                    "region": 0,
+                    "face": {
+                      "Side": 0
+                    }
+                  },
+                  "index": 0,
+                  "twins": 1
+                }
+              ],
+              "clearance": 0.15
+            }
+          },
+          "suppressed": false
+        }
+      ],
+      "node_holes": [],
+      "edge_property": "directed",
+      "edges": [
+        [
+          0,
+          1,
+          null
+        ],
+        [
+          1,
+          2,
+          null
+        ],
+        [
+          2,
+          3,
+          null
+        ],
+        [
+          3,
+          4,
+          null
+        ],
+        [
+          4,
+          5,
+          null
+        ],
+        [
+          5,
+          6,
+          null
+        ],
+        [
+          6,
+          7,
+          null
+        ],
+        [
+          3,
+          8,
+          null
+        ]
+      ]
+    },
+    "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "rollback": 9,
+    "equations": [],
+    "configs": [],
+    "active": 0,
+    "held": [],
+    "appearances": []
+  }
+}
