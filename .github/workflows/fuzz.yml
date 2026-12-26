@@ -10,6 +10,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # cargo-fuzz needs nightly flags, but `branches` 0.3 (through truck) no longer builds on nightly.
+  RUSTC_BOOTSTRAP: 1
 
 jobs:
   fuzz:
@@ -20,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
