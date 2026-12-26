@@ -11,7 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 threebcad-io = { path = "../crates/3bcad-io" }
 
-# Not part of the main workspace: cargo-fuzz needs nightly and its own build flags.
+# Not part of the main workspace: cargo-fuzz needs its own build flags.
 [workspace]
 
 [[bin]]
