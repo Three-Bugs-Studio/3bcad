@@ -28,7 +28,8 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, name: windows-x64 }
-          - { os: macos-latest, name: macos-universal }
+          # Intel: GitHub often has no Apple Silicon Mac free. The app is built for both.
+          - { os: macos-15-intel, name: macos-universal }
           # Oldest supported runner, so the binary works on older glibc distros.
           - { os: ubuntu-22.04, name: linux-x64 }
     runs-on: ${{ matrix.os }}
