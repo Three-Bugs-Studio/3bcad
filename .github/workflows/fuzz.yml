@@ -10,6 +10,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # cargo-fuzz needs nightly flags, but `branches` 0.3 (through truck) no longer builds on nightly.
+  RUSTC_BOOTSTRAP: 1
 
 jobs:
   fuzz:
